@@ -1,8 +1,9 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import Link from "next/link";
 import { toast } from "sonner";
-import { ArrowDown, ArrowUp, ChevronDown, GripVertical, Plus, X } from "lucide-react";
+import { ArrowDown, ArrowUp, ChevronDown, GripVertical, Plus, Workflow as WorkflowStudioIcon, X } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
@@ -350,7 +351,8 @@ function PageHeader({
           Tune the pipeline: stages, prompts, and publishing behavior.
         </p>
       </div>
-      <div className="flex items-center gap-3">
+      <div className="flex flex-wrap items-center gap-3">
+        <Button variant="outline" asChild><Link href="/flows"><WorkflowStudioIcon className="mr-2 size-4" />Workflow Studio</Link></Button>
         {dirty && (
           <span className="text-xs text-amber-700 dark:text-amber-400" role="status">
             Unsaved changes
