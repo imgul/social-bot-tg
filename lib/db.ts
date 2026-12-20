@@ -1,0 +1,400 @@
+/** Dual-dialect data layer:
+ *  - local dev: node:sqlite (file in ./data)
+ *  - Vercel/production: Postgres via DATABASE_URL (e.g. Supabase pooler)
+ *
+ * SQL is written once with `?` placeholders and converted to $n for Postgres.
+ * Booleans are stored as 0/1 integers, JSON as TEXT — identical in both engines.
+ */
+
+import fs from "fs";
+import path from "path";
+
+export type Row = Record<string, any>;
+
+let sqliteDb: any = null;
+let pgPool: any = null;
+let schemaReady = false;
+
+const isPostgres = () => !!process.env.DATABASE_URL;
+
+// ---------------------------------------------------------------- drivers
+
+async function getSqlite() {
+  if (sqliteDb) return sqliteDb;
+  const { DatabaseSync } = await import("node:sqlite");
+  const dir = process.env.DATA_DIR || path.join(process.cwd(), "data");
+  fs.mkdirSync(dir, { recursive: true });
+  sqliteDb = new DatabaseSync(path.join(dir, "app.db"));
+  sqliteDb.exec("PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON;");
+  return sqliteDb;
+}
+
+async function getPg() {
+  if (pgPool) return pgPool;
+  const { Pool } = await import("pg");
+  pgPool = new Pool({
+    connectionString: process.env.DATABASE_URL,
+    ssl: { rejectUnauthorized: false },
+    max: 5,
+  });
+  return pgPool;
+}
+
+/** Convert `?` placeholders to Postgres $1..$n (queries never contain literal `?`). */
+function toPgPlaceholders(sql: string): string {
+  let i = 0;
+  return sql.replace(/\?/g, () => `$${++i}`);
+}
+
+function normalizeParams(params: any[]): any[] {
+  return params.map((p) => (p === undefined ? null : typeof p === "boolean" ? (p ? 1 : 0) : p));
+}
+
+// ---------------------------------------------------------------- queries
+
+/** Run a query returning all rows. */
+export async function q(sql: string, params: any[] = []): Promise<Row[]> {
+  await ensureSchema();
+  const p = normalizeParams(params);
+  if (isPostgres()) {
+    const pool = await getPg();
+    const res = await pool.query(toPgPlaceholders(sql), p);
+    return res.rows as Row[];
+  }
+  const db = await getSqlite();
+  return db.prepare(sql).all(...p) as Row[];
+}
+
+/** First row or undefined. */
+export async function q1(sql: string, params: any[] = []): Promise<Row | undefined> {
+  const rows = await q(sql, params);
+  return rows[0];
+}
+
+/** Execute a statement; returns rows when the SQL has RETURNING, else []. */
+export async function exec(sql: string, params: any[] = []): Promise<Row[]> {
+  return q(sql, params);
+}
+
+/** Run multiple statements (DDL) — Postgres: split on semicolons via pool.query multi-statement. */
+async function execDdl(sql: string): Promise<void> {
+  if (isPostgres()) {
+    const pool = await getPg();
+    await pool.query(sql);
+  } else {
+    const db = await getSqlite();
+    db.exec(sql);
+  }
+}
+
+// ---------------------------------------------------------------- schema
+
+const SQLITE_SCHEMA = `
+CREATE TABLE IF NOT EXISTS channels (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  chat_id TEXT NOT NULL UNIQUE,
+  username TEXT,
+  title TEXT NOT NULL DEFAULT '',
+  description TEXT,
+  default_language TEXT NOT NULL DEFAULT 'auto',
+  enabled INTEGER NOT NULL DEFAULT 1,
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE TABLE IF NOT EXISTS posts (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  channel_id INTEGER NOT NULL REFERENCES channels(id) ON DELETE CASCADE,
+  telegram_message_id INTEGER NOT NULL,
+  telegram_url TEXT,
+  raw_text TEXT NOT NULL DEFAULT '',
+  html_text TEXT,
+  media TEXT,
+  source_language TEXT,
+  status TEXT NOT NULL DEFAULT 'new',
+  filter_verdict TEXT,
+  category TEXT,
+  category_confidence REAL,
+  tags TEXT,
+  translated_text TEXT,
+  target_language TEXT,
+  rewritten_text TEXT,
+  title TEXT,
+  summary TEXT,
+  generated TEXT,
+  error TEXT,
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+  UNIQUE(channel_id, telegram_message_id)
+);
+CREATE INDEX IF NOT EXISTS idx_posts_status ON posts(status);
+CREATE INDEX IF NOT EXISTS idx_posts_category ON posts(category);
+CREATE INDEX IF NOT EXISTS idx_posts_created ON posts(created_at);
+CREATE TABLE IF NOT EXISTS workflows (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  key TEXT NOT NULL UNIQUE,
+  name TEXT NOT NULL,
+  description TEXT,
+  enabled INTEGER NOT NULL DEFAULT 1,
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE TABLE IF NOT EXISTS stages (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  workflow_id INTEGER NOT NULL REFERENCES workflows(id) ON DELETE CASCADE,
+  key TEXT NOT NULL,
+  name TEXT NOT NULL,
+  enabled INTEGER NOT NULL DEFAULT 1,
+  position INTEGER NOT NULL DEFAULT 0,
+  prompt TEXT,
+  config TEXT NOT NULL DEFAULT '{}',
+  UNIQUE(workflow_id, position)
+);
+CREATE TABLE IF NOT EXISTS categories (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  name TEXT NOT NULL UNIQUE,
+  description TEXT,
+  color TEXT NOT NULL DEFAULT '#5b8def',
+  enabled INTEGER NOT NULL DEFAULT 1
+);
+CREATE TABLE IF NOT EXISTS social_accounts (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  platform TEXT NOT NULL,
+  name TEXT NOT NULL DEFAULT '',
+  enabled INTEGER NOT NULL DEFAULT 1,
+  config TEXT NOT NULL DEFAULT '{}',
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE TABLE IF NOT EXISTS deliveries (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  post_id INTEGER NOT NULL REFERENCES posts(id) ON DELETE CASCADE,
+  social_account_id INTEGER REFERENCES social_accounts(id) ON DELETE SET NULL,
+  platform TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'pending',
+  payload TEXT,
+  external_id TEXT,
+  error TEXT,
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  sent_at TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_deliveries_status ON deliveries(status);
+CREATE TABLE IF NOT EXISTS settings (
+  key TEXT PRIMARY KEY,
+  value TEXT NOT NULL DEFAULT 'null',
+  updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+`;
+
+const PG_SCHEMA = `
+CREATE TABLE IF NOT EXISTS channels (
+  id INTEGER GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY,
+  chat_id TEXT NOT NULL UNIQUE,
+  username TEXT,
+  title TEXT NOT NULL DEFAULT '',
+  description TEXT,
+  default_language TEXT NOT NULL DEFAULT 'auto',
+  enabled INTEGER NOT NULL DEFAULT 1,
+  created_at TEXT NOT NULL DEFAULT (now()::text)
+);
+CREATE TABLE IF NOT EXISTS posts (
+  id INTEGER GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY,
+  channel_id INTEGER NOT NULL REFERENCES channels(id) ON DELETE CASCADE,
+  telegram_message_id INTEGER NOT NULL,
+  telegram_url TEXT,
+  raw_text TEXT NOT NULL DEFAULT '',
+  html_text TEXT,
+  media TEXT,
+  source_language TEXT,
+  status TEXT NOT NULL DEFAULT 'new',
+  filter_verdict TEXT,
+  category TEXT,
+  category_confidence REAL,
+  tags TEXT,
+  translated_text TEXT,
+  target_language TEXT,
+  rewritten_text TEXT,
+  title TEXT,
+  summary TEXT,
+  generated TEXT,
+  error TEXT,
+  created_at TEXT NOT NULL DEFAULT (now()::text),
+  updated_at TEXT NOT NULL DEFAULT (now()::text),
+  UNIQUE(channel_id, telegram_message_id)
+);
+CREATE INDEX IF NOT EXISTS idx_posts_status ON posts(status);
+CREATE INDEX IF NOT EXISTS idx_posts_category ON posts(category);
+CREATE INDEX IF NOT EXISTS idx_posts_created ON posts(created_at);
+CREATE TABLE IF NOT EXISTS workflows (
+  id INTEGER GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY,
+  key TEXT NOT NULL UNIQUE,
+  name TEXT NOT NULL,
+  description TEXT,
+  enabled INTEGER NOT NULL DEFAULT 1,
+  created_at TEXT NOT NULL DEFAULT (now()::text),
+  updated_at TEXT NOT NULL DEFAULT (now()::text)
+);
+CREATE TABLE IF NOT EXISTS stages (
+  id INTEGER GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY,
+  workflow_id INTEGER NOT NULL REFERENCES workflows(id) ON DELETE CASCADE,
+  key TEXT NOT NULL,
+  name TEXT NOT NULL,
+  enabled INTEGER NOT NULL DEFAULT 1,
+  position INTEGER NOT NULL DEFAULT 0,
+  prompt TEXT,
+  config TEXT NOT NULL DEFAULT '{}',
+  UNIQUE(workflow_id, position)
+);
+CREATE TABLE IF NOT EXISTS categories (
+  id INTEGER GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY,
+  name TEXT NOT NULL UNIQUE,
+  description TEXT,
+  color TEXT NOT NULL DEFAULT '#5b8def',
+  enabled INTEGER NOT NULL DEFAULT 1
+);
+CREATE TABLE IF NOT EXISTS social_accounts (
+  id INTEGER GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY,
+  platform TEXT NOT NULL,
+  name TEXT NOT NULL DEFAULT '',
+  enabled INTEGER NOT NULL DEFAULT 1,
+  config TEXT NOT NULL DEFAULT '{}',
+  created_at TEXT NOT NULL DEFAULT (now()::text)
+);
+CREATE TABLE IF NOT EXISTS deliveries (
+  id INTEGER GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY,
+  post_id INTEGER NOT NULL REFERENCES posts(id) ON DELETE CASCADE,
+  social_account_id INTEGER REFERENCES social_accounts(id) ON DELETE SET NULL,
+  platform TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'pending',
+  payload TEXT,
+  external_id TEXT,
+  error TEXT,
+  created_at TEXT NOT NULL DEFAULT (now()::text),
+  sent_at TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_deliveries_status ON deliveries(status);
+CREATE TABLE IF NOT EXISTS settings (
+  key TEXT PRIMARY KEY,
+  value TEXT NOT NULL DEFAULT 'null',
+  updated_at TEXT NOT NULL DEFAULT (now()::text)
+);
+`;
+
+export async function ensureSchema(): Promise<void> {
+  if (schemaReady) return;
+  await execDdl(isPostgres() ? PG_SCHEMA : SQLITE_SCHEMA);
+  schemaReady = true;
+  await seedIfEmpty();
+}
+
+// ---------------------------------------------------------------- helpers
+
+export function parseJson<T>(v: any, fallback: T): T {
+  if (v == null) return fallback;
+  if (typeof v === "object") return v as T;
+  try {
+    return JSON.parse(String(v)) as T;
+  } catch {
+    return fallback;
+  }
+}
+
+export function nowIso(): string {
+  return new Date().toISOString();
+}
+
+export async function getSetting<T>(key: string, fallback: T): Promise<T> {
+  const row = await q1("SELECT value FROM settings WHERE key = ?", [key]);
+  if (!row) return fallback;
+  return parseJson<T>(row.value, fallback);
+}
+
+export async function setSetting(key: string, value: any): Promise<void> {
+  const json = JSON.stringify(value ?? null);
+  if (isPostgres()) {
+    await exec(
+      `INSERT INTO settings (key, value, updated_at) VALUES (?, ?, now()::text)
+       ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()::text`,
+      [key, json]
+    );
+  } else {
+    await exec(
+      `INSERT INTO settings (key, value, updated_at) VALUES (?, ?, datetime('now'))
+       ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`,
+      [key, json]
+    );
+  }
+}
+
+// ---------------------------------------------------------------- seeding
+
+import { SEED_CATEGORIES, SEED_DEMO_POSTS, SEED_SETTINGS, SEED_STAGES } from "./seed-data";
+
+async function seedIfEmpty(): Promise<void> {
+  const wf = await q1("SELECT id FROM workflows WHERE key = ?", ["default"]);
+  if (!wf) {
+    const ins = await q(
+      "INSERT INTO workflows (key, name, description, enabled) VALUES (?, ?, ?, 1) RETURNING id",
+      ["default", "Default pipeline", "Filter → Categorize → Translate → Rewrite → Generate → Publish"]
+    );
+    const wfId = ins[0].id;
+    for (let i = 0; i < SEED_STAGES.length; i++) {
+      const s = SEED_STAGES[i];
+      await exec(
+        "INSERT INTO stages (workflow_id, key, name, enabled, position, prompt, config) VALUES (?, ?, ?, 1, ?, ?, ?)",
+        [wfId, s.key, s.name, i, s.prompt ?? null, JSON.stringify(s.config ?? {})]
+      );
+    }
+  }
+
+  const catCount = await q1("SELECT COUNT(*) AS c FROM categories");
+  if (Number(catCount?.c) === 0) {
+    for (const c of SEED_CATEGORIES) {
+      await exec("INSERT INTO categories (name, description, color, enabled) VALUES (?, ?, ?, 1)", [
+        c.name, c.description, c.color,
+      ]);
+    }
+  }
+
+  for (const [k, v] of Object.entries(SEED_SETTINGS)) {
+    const exists = await q1("SELECT key FROM settings WHERE key = ?", [k]);
+    if (!exists) await setSetting(k, v);
+  }
+
+  const postCount = await q1("SELECT COUNT(*) AS c FROM posts");
+  if (Number(postCount?.c) === 0) {
+    await seedDemoPosts();
+  }
+}
+
+async function seedDemoPosts(): Promise<void> {
+  for (const p of SEED_DEMO_POSTS) {
+    const existing = await q1("SELECT id FROM channels WHERE username = ?", [p.username]);
+    let channelId: number;
+    if (existing) {
+      channelId = existing.id;
+    } else {
+      const chatId = `-100${Math.abs(hashStr(p.username)) % 10 ** 12}`;
+      const ins = await q(
+        "INSERT INTO channels (chat_id, username, title, description, default_language) VALUES (?, ?, ?, ?, 'auto') RETURNING id",
+        [chatId, p.username, p.channel, p.description ?? null]
+      );
+      channelId = ins[0].id;
+    }
+    const dup = await q1("SELECT id FROM posts WHERE channel_id = ? AND telegram_message_id = ?", [
+      channelId, p.messageId,
+    ]);
+    if (dup) continue;
+    await exec(
+      `INSERT INTO posts (channel_id, telegram_message_id, telegram_url, raw_text, status, filter_verdict, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+      [
+        channelId, p.messageId, p.url ?? null, p.text, p.status,
+        p.verdict ? JSON.stringify(p.verdict) : null, nowIso(), nowIso(),
+      ]
+    );
+  }
+}
+
+function hashStr(s: string): number {
+  let h = 0;
+  for (let i = 0; i < s.length; i++) h = (Math.imul(31, h) + s.charCodeAt(i)) | 0;
+  return h;
+}

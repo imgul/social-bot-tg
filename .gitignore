@@ -1,13 +1,31 @@
-__pycache__/
-*.py[cod]
-.venv/
-venv/
+# deps
+/node_modules
+/.pnp
+.pnp.*
+
+# next.js
+/.next/
+/out/
+next-env.d.ts
+
+# misc
+.DS_Store
+*.pem
+npm-debug.log*
 .env
-data/
+.env*.local
+
+# data
+/data/
 *.db
 *.sqlite3
+
+# python (legacy)
+__pycache__/
+.venv/
+venv/
 .pytest_cache/
-.mypy_cache/
-.ruff_cache/
+
+# editors
 .idea/
 .vscode/

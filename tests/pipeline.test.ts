@@ -1,0 +1,144 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { detectLanguage } from "../lib/lang";
+import { runFilter } from "../lib/pipeline/filter";
+import { runCategorize } from "../lib/pipeline/categorize";
+import { runTranslate } from "../lib/pipeline/translate";
+import { runRewrite } from "../lib/pipeline/rewrite";
+import { runGenerate } from "../lib/pipeline/generate";
+
+// ------------------------------------------------------------ language
+
+test("detect english", () => {
+  assert.equal(detectLanguage("This is a normal English sentence about AI models."), "en");
+});
+
+test("detect persian", () => {
+  const fa = "اسپاتیفای پخش فایل‌های صوتی شخصی را در چند دستگاه ممکن میکند و کاربران می‌توانند استفاده کنند";
+  assert.equal(detectLanguage(fa), "fa");
+});
+
+test("detect chinese", () => {
+  assert.equal(detectLanguage("人工智能将修复问题，模型过于迎合用户"), "zh");
+});
+
+test("detect russian", () => {
+  assert.equal(detectLanguage("Это тестовый текст на русском языке про технологии"), "ru");
+});
+
+test("detect empty", () => {
+  assert.equal(detectLanguage(""), "en");
+});
+
+// ------------------------------------------------------------ filter
+
+test("filter keeps tech content", async () => {
+  const v = await runFilter(
+    "New GitHub repo: fastapi-boilerplate. Production-ready template with auth and Docker. 2.4k stars.",
+    "GitHub trending repos"
+  );
+  assert.equal(v.keep, true);
+  assert.equal(v.promo, false);
+});
+
+test("filter drops promo", async () => {
+  const v = await runFilter(
+    "🔥 LIMITED TIME OFFER! Get 80% OFF, use code SECRET80, link in bio, buy now!",
+    "AI news"
+  );
+  assert.equal(v.keep, false);
+  assert.equal(v.promo, true);
+});
+
+test("filter drops crypto giveaway", async () => {
+  const v = await runFilter(
+    "🚀 GIVEAWAY ALERT 🚀 Retweet + follow to win 5 ETH! Airdrop whitelist open NOW — DM for details",
+    "AI news"
+  );
+  assert.equal(v.keep, false);
+});
+
+test("filter drops persian promo", async () => {
+  const v = await runFilter(
+    "کد تخفیف ویژه فقط امروز! خرید با قیمت ویژه و ارسال رایگان، سفارش دهید",
+    "Tech news"
+  );
+  assert.equal(v.keep, false);
+});
+
+// ------------------------------------------------------------ categorize
+
+test("categorize ai", async () => {
+  const r = await runCategorize("OpenAI releases new GPT-5 model with improved agent capabilities", [
+    "AI / LLM", "Open Source & GitHub", "Programming & Dev", "Startups & VC",
+    "Science & Research", "Tech Industry News", "Productivity & Tools", "Other",
+  ]);
+  assert.equal(r.category, "AI / LLM");
+});
+
+test("categorize github", async () => {
+  const r = await runCategorize(
+    "Check out this github repo with 5k stars, open source MIT license release",
+    ["AI / LLM", "Open Source & GitHub", "Programming & Dev", "Startups & VC", "Other"]
+  );
+  assert.equal(r.category, "Open Source & GitHub");
+});
+
+test("categorize startup", async () => {
+  const r = await runCategorize(
+    "Startup raises $40M Series A funding round led by top VC investors",
+    ["AI / LLM", "Open Source & GitHub", "Startups & VC", "Other"]
+  );
+  assert.equal(r.category, "Startups & VC");
+});
+
+// ------------------------------------------------------------ translate
+
+test("translate skips same language", async () => {
+  const r = await runTranslate("Hello world, this is English.", "en");
+  assert.equal(r.translated, false);
+  assert.equal(r.engine, "skip");
+});
+
+test("translate detects source", async () => {
+  const fa = "اسپاتیفای پخش فایل‌های صوتی شخصی را در چند دستگاه ممکن میکند و کاربران می‌توانند استفاده کنند";
+  const r = await runTranslate(fa, "en");
+  assert.equal(r.source, "fa");
+  assert.equal(r.target, "en");
+});
+
+// ------------------------------------------------------------ rewrite
+
+test("rewrite extracts title", async () => {
+  const text =
+    "Apple rumored to build Mac Neo\n\nApple is reportedly working on a budget desktop called Mac Neo, priced around $300.";
+  const r = await runRewrite(text);
+  assert.equal(r.title, "Apple rumored to build Mac Neo");
+  assert.ok(r.summary.length > 0);
+  assert.ok(r.body.length > 0);
+});
+
+// ------------------------------------------------------------ generate
+
+test("generate all platforms", async () => {
+  const r = await runGenerate(
+    "FastAPI boilerplate hits 10k stars",
+    "A popular FastAPI template reached 10k GitHub stars this week.",
+    "The project provides auth, tests and Docker out of the box.\n\nIt supports PostgreSQL and Redis.",
+    { tags: ["python", "fastapi"], url: "https://github.com/example/repo" }
+  );
+  assert.ok(String(r.blog.content_md).startsWith("#"));
+  assert.ok(Array.isArray(r.x) && r.x.length > 0);
+  for (const t of r.x as string[]) assert.ok(t.length <= 280, `tweet too long: ${t.length}`);
+  for (const p of ["linkedin", "whatsapp", "instagram", "facebook"]) {
+    assert.ok(typeof r[p] === "string" && r[p].length > 0, `missing ${p}`);
+  }
+  assert.ok(String(r.instagram).includes("#python"));
+});
+
+test("generate respects platform selection", async () => {
+  const r = await runGenerate("T", "S", "B", { platforms: ["x", "whatsapp"] });
+  assert.ok("x" in r && "whatsapp" in r);
+  assert.ok(!("linkedin" in r));
+  assert.ok(!("facebook" in r));
+});
