@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -11,6 +11,14 @@ export default function LoginPage() {
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const [isDefaultPw, setIsDefaultPw] = useState(false);
+
+  useEffect(() => {
+    fetch("/api/health")
+      .then((r) => r.json())
+      .then((d) => setIsDefaultPw(!!d.admin_password_default))
+      .catch(() => {});
+  }, []);
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
@@ -52,9 +60,11 @@ export default function LoginPage() {
           </Button>
           {error && <p className="text-sm text-destructive">{error}</p>}
         </form>
-        <p className="text-xs text-muted-foreground mt-4">
-          Default password: <code className="bg-muted px-1 rounded">admin</code> (set ADMIN_PASSWORD)
-        </p>
+        {isDefaultPw && (
+          <p className="text-xs text-muted-foreground mt-4">
+            Default password: <code className="bg-muted px-1 rounded">admin</code> (set ADMIN_PASSWORD)
+          </p>
+        )}
       </div>
     </div>
   );
