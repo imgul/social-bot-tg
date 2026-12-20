@@ -1,26 +1,44 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
 import {
+  AlertCircle,
+  AlertTriangle,
+  ArrowLeft,
+  ArrowRight,
   Bot,
+  Check,
+  CheckCircle2,
+  Copy,
   Download,
+  ExternalLink,
+  Info,
   KeyRound,
+  Loader2,
   Plug,
   PlugZap,
-  RefreshCw,
   Radio,
+  RefreshCw,
   Unplug,
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import { ErrorState, FormSkeleton } from "@/components/async-state";
-import { api, timeAgo, UnauthorizedError } from "@/lib/client";
+import { api, copyText, timeAgo, UnauthorizedError } from "@/lib/client";
+import { cn } from "@/lib/utils";
 
 type Status = {
   account: { connected: boolean; phone?: string; connected_at?: string };
@@ -36,19 +54,134 @@ type Channel = {
   followed: boolean;
 };
 
+type BannerType = "success" | "info" | "warning" | "error";
+type Banner = { type: BannerType; msg: string } | null;
+
+const WIZ_STEPS = ["Setup", "Credentials", "Verify", "Done"];
+
+// ---------------------------------------------------------------- small parts
+
+function StepBanner({ banner, busy }: { banner: Banner; busy?: boolean }) {
+  if (!banner && !busy) return null;
+  const b: NonNullable<Banner> = banner ?? { type: "info", msg: "Checking connection…" };
+  const styles: Record<BannerType, string> = {
+    success:
+      "border-emerald-600/30 bg-emerald-600/10 text-emerald-700 dark:bg-emerald-600/15 dark:text-emerald-400",
+    info: "border-primary/30 bg-primary/10 text-primary",
+    warning:
+      "border-amber-600/30 bg-amber-600/10 text-amber-700 dark:bg-amber-600/15 dark:text-amber-400",
+    error: "border-destructive/30 bg-destructive/10 text-destructive",
+  };
+  const icons: Record<BannerType, typeof Info> = {
+    success: CheckCircle2,
+    info: Info,
+    warning: AlertTriangle,
+    error: AlertCircle,
+  };
+  const Icon = icons[b.type];
+  return (
+    <div
+      role={b.type === "error" ? "alert" : "status"}
+      className={cn("flex items-start gap-2.5 rounded-lg border px-3.5 py-2.5 text-sm", styles[b.type])}
+    >
+      {busy ? (
+        <Loader2 className="size-4 shrink-0 mt-0.5 animate-spin" aria-hidden />
+      ) : (
+        <Icon className="size-4 shrink-0 mt-0.5" aria-hidden />
+      )}
+      <span>{busy ? "Checking connection…" : b.msg}</span>
+    </div>
+  );
+}
+
+function CopyRow({ label, value, mono = true }: { label: string; value: string; mono?: boolean }) {
+  const [copied, setCopied] = useState(false);
+  return (
+    <div className="flex items-center gap-2 rounded-lg border bg-background/60 px-3 py-2">
+      <div className="min-w-0 flex-1">
+        <p className="text-[11px] font-medium uppercase tracking-wide text-muted-foreground">{label}</p>
+        <p className={cn("text-sm truncate", mono && "font-mono")}>{value || "—"}</p>
+      </div>
+      <Button
+        variant="ghost"
+        size="sm"
+        className="shrink-0 h-8"
+        disabled={!value}
+        onClick={async () => {
+          await copyText(value);
+          setCopied(true);
+          setTimeout(() => setCopied(false), 1500);
+        }}
+      >
+        {copied ? (
+          <Check className="size-3.5 text-emerald-600 dark:text-emerald-400" aria-hidden />
+        ) : (
+          <Copy className="size-3.5" aria-hidden />
+        )}
+        {copied ? "Copied" : "Copy"}
+      </Button>
+    </div>
+  );
+}
+
+function WizardStepper({ current }: { current: number }) {
+  return (
+    <div className="flex items-center gap-1.5" aria-label={`Step ${current} of ${WIZ_STEPS.length}`}>
+      {WIZ_STEPS.map((label, i) => {
+        const n = i + 1;
+        const active = current === n;
+        const done = current > n;
+        return (
+          <Fragment key={label}>
+            {i > 0 && <div className={cn("h-px flex-1 min-w-4", done ? "bg-primary" : "bg-border")} />}
+            <div className="flex items-center gap-1.5">
+              <span
+                className={cn(
+                  "size-5 rounded-full flex items-center justify-center text-[10px] font-semibold shrink-0",
+                  done
+                    ? "bg-primary text-primary-foreground"
+                    : active
+                      ? "bg-primary/15 text-primary ring-1 ring-primary/50"
+                      : "bg-secondary text-muted-foreground"
+                )}
+                aria-hidden
+              >
+                {done ? <Check className="size-3" /> : n}
+              </span>
+              <span
+                className={cn(
+                  "text-xs hidden sm:inline",
+                  active ? "text-foreground font-medium" : "text-muted-foreground"
+                )}
+              >
+                {label}
+              </span>
+            </div>
+          </Fragment>
+        );
+      })}
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------- page
+
 export default function TelegramPage() {
   const router = useRouter();
   const [status, setStatus] = useState<Status | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
 
-  // login flow
-  const [step, setStep] = useState<"idle" | "code">("idle");
+  // wizard
+  const [wizOpen, setWizOpen] = useState(false);
+  const [wizStep, setWizStep] = useState(1);
   const [apiId, setApiId] = useState("");
   const [apiHash, setApiHash] = useState("");
   const [phone, setPhone] = useState("");
   const [code, setCode] = useState("");
-  const [authBusy, setAuthBusy] = useState(false);
-  const [authError, setAuthError] = useState("");
+  const [codeSent, setCodeSent] = useState(false);
+  const [banner, setBanner] = useState<Banner>(null);
+  const [busy, setBusy] = useState(false);
+  const [origin, setOrigin] = useState("");
 
   // bot
   const [botToken, setBotToken] = useState("");
@@ -63,7 +196,8 @@ export default function TelegramPage() {
   const [syncing, setSyncing] = useState(false);
   const [lastCheck, setLastCheck] = useState<number | null>(null);
   const [processing, setProcessing] = useState(false);
-  const pollRef = useRef<ReturnType<typeof setInterval> | null>(null);
+
+  useEffect(() => setOrigin(window.location.origin), []);
 
   const fail = useCallback(
     (ex: any, fallback: string) => {
@@ -107,81 +241,87 @@ export default function TelegramPage() {
     }
   }, [fail]);
 
-  // auto-load channels once connected
   useEffect(() => {
     if (status?.account.connected && channels === null) loadChannels();
   }, [status, channels, loadChannels]);
 
-  // background sync while this page is open (plus daily cron + manual check)
+  // background sync while this page is open
   useEffect(() => {
     if (!status?.account.connected) return;
-    const tick = async () => {
+    const t = setInterval(async () => {
       try {
         const r = await api<{ new_posts: number }>("/telegram/sync", { method: "POST" });
         if (r.new_posts > 0) toast.success(`Found ${r.new_posts} new post${r.new_posts > 1 ? "s" : ""}`);
         setLastCheck(Date.now());
       } catch {
-        /* silent background check */
+        /* silent */
       }
-    };
-    pollRef.current = setInterval(tick, 60_000);
-    return () => {
-      if (pollRef.current) clearInterval(pollRef.current);
-    };
+    }, 60_000);
+    return () => clearInterval(t);
   }, [status?.account.connected]);
 
-  // ---------------------------------------------------------------- auth actions
+  const connected = status?.account.connected;
 
-  async function requestCode(e: React.FormEvent) {
-    e.preventDefault();
-    setAuthBusy(true);
-    setAuthError("");
+  function openWizard() {
+    setBanner(null);
+    setWizStep(1);
+    setWizOpen(true);
+  }
+
+  function resetWizard() {
+    setWizStep(1);
+    setApiId("");
+    setApiHash("");
+    setPhone("");
+    setCode("");
+    setCodeSent(false);
+    setBanner(null);
+  }
+
+  function scrollToChannels() {
+    document.getElementById("channels")?.scrollIntoView({ behavior: "smooth", block: "start" });
+  }
+
+  // ---------------------------------------------------------------- wizard actions
+
+  async function sendCode() {
+    setBusy(true);
+    setBanner(null);
     try {
       await api("/telegram/connect", {
         method: "POST",
-        body: { action: "requestCode", api_id: Number(apiId), api_hash: apiHash, phone },
+        body: { action: "requestCode", api_id: Number(apiId), api_hash: apiHash.trim(), phone: phone.trim() },
       });
-      setStep("code");
-      toast.success(`Login code sent to ${phone}`);
+      setCodeSent(true);
+      setBanner({ type: "info", msg: `Login code sent to ${phone.trim()} — open Telegram; it's a message from the official Telegram account.` });
     } catch (ex: any) {
-      setAuthError(fail(ex, "Couldn't send the login code."));
+      setBanner({ type: "error", msg: fail(ex, "Couldn't send the login code.") || "Couldn't send the login code." });
     } finally {
-      setAuthBusy(false);
+      setBusy(false);
     }
   }
 
-  async function confirmCode(e: React.FormEvent) {
-    e.preventDefault();
-    setAuthBusy(true);
-    setAuthError("");
+  async function verifyCode() {
+    setBusy(true);
+    setBanner(null);
     try {
       const r = await api<{ phone: string }>("/telegram/connect", {
         method: "POST",
         body: { action: "confirm", code },
       });
-      toast.success(`Connected as ${r.phone}`);
-      setStep("idle");
-      setCode("");
+      setBanner({ type: "success", msg: `Connected as ${r.phone}.` });
+      setWizStep(4);
       await loadStatus();
     } catch (ex: any) {
-      setAuthError(fail(ex, "Couldn't confirm the code."));
+      const msg = fail(ex, "Couldn't verify the code.") || "Couldn't verify the code.";
+      if (msg.toLowerCase().includes("two-factor")) {
+        setBanner({ type: "warning", msg });
+        setWizStep(4);
+      } else {
+        setBanner({ type: "error", msg }); // stay on step 3 so the code can be re-entered
+      }
     } finally {
-      setAuthBusy(false);
-    }
-  }
-
-  async function disconnect() {
-    setAuthBusy(true);
-    try {
-      await api("/telegram/connect", { method: "POST", body: { action: "disconnect" } });
-      toast.success("Telegram account disconnected");
-      setChannels(null);
-      setStep("idle");
-      await loadStatus();
-    } catch (ex: any) {
-      toast.error(fail(ex, "Couldn't disconnect.") as string);
-    } finally {
-      setAuthBusy(false);
+      setBusy(false);
     }
   }
 
@@ -199,7 +339,7 @@ export default function TelegramPage() {
       setBotToken("");
       await loadStatus();
     } catch (ex: any) {
-      toast.error(fail(ex, "Couldn't connect the bot.") as string);
+      toast.error(fail(ex, "Couldn't connect the bot.") || "Couldn't connect the bot.");
     } finally {
       setBotBusy(false);
     }
@@ -212,9 +352,24 @@ export default function TelegramPage() {
       toast.success("Bot disconnected");
       await loadStatus();
     } catch (ex: any) {
-      toast.error(fail(ex, "Couldn't disconnect the bot.") as string);
+      toast.error(fail(ex, "Couldn't disconnect the bot.") || "Couldn't disconnect the bot.");
     } finally {
       setBotBusy(false);
+    }
+  }
+
+  async function disconnect() {
+    setBusy(true);
+    try {
+      await api("/telegram/connect", { method: "POST", body: { action: "disconnect" } });
+      toast.success("Telegram account disconnected");
+      setChannels(null);
+      resetWizard();
+      await loadStatus();
+    } catch (ex: any) {
+      toast.error(fail(ex, "Couldn't disconnect.") || "Couldn't disconnect.");
+    } finally {
+      setBusy(false);
     }
   }
 
@@ -244,7 +399,7 @@ export default function TelegramPage() {
       toast.success(`Imported ${r.imported} post${r.imported === 1 ? "" : "s"} from ${ch.title}`);
       if (r.imported > 0) void processRemaining(true);
     } catch (ex: any) {
-      toast.error(fail(ex, "Import failed.") as string);
+      toast.error(fail(ex, "Import failed.") || "Import failed.");
     } finally {
       setImporting(null);
     }
@@ -272,7 +427,7 @@ export default function TelegramPage() {
         );
       }
     } catch (ex: any) {
-      if (!silent) toast.error(fail(ex, "Couldn't run the pipeline.") as string);
+      if (!silent) toast.error(fail(ex, "Couldn't run the pipeline.") || "Couldn't run the pipeline.");
     } finally {
       setProcessing(false);
     }
@@ -285,21 +440,21 @@ export default function TelegramPage() {
         body: { action: follow ? "follow" : "unfollow", channel: ch },
       });
       setChannels((list) => (list || []).map((c) => (c.chat_id === ch.chat_id ? { ...c, followed: follow } : c)));
-      toast.success(follow ? `Following ${ch.title} — new posts will be checked automatically` : `Unfollowed ${ch.title}`);
+      toast.success(follow ? `Following ${ch.title}` : `Unfollowed ${ch.title}`);
     } catch (ex: any) {
-      toast.error(fail(ex, "Couldn't update the channel.") as string);
+      toast.error(fail(ex, "Couldn't update the channel.") || "Couldn't update the channel.");
     }
   }
 
   async function checkNow() {
     setSyncing(true);
     try {
-      const r = await api<{ new_posts: number; processed: number }>("/telegram/sync", { method: "POST" });
+      const r = await api<{ new_posts: number }>("/telegram/sync", { method: "POST" });
       setLastCheck(Date.now());
       if (r.new_posts > 0) toast.success(`Found ${r.new_posts} new post${r.new_posts > 1 ? "s" : ""}`);
       else toast.success("No new posts since the last check");
     } catch (ex: any) {
-      toast.error(fail(ex, "Check failed.") as string);
+      toast.error(fail(ex, "Check failed.") || "Check failed.");
     } finally {
       setSyncing(false);
     }
@@ -325,165 +480,130 @@ export default function TelegramPage() {
     );
   }
 
-  const connected = status?.account.connected;
-
   return (
     <div className="space-y-6">
       <PageHeader />
 
-      {/* ------------------------------------------------ account */}
-      <Card>
-        <CardHeader className="pb-3">
-          <CardTitle className="flex items-center gap-2 text-base">
-            <KeyRound className="size-4 text-primary" aria-hidden />
-            Your Telegram account
+      {/* ------------------------------------------------ two methods, side by side */}
+      <div className="grid gap-4 md:grid-cols-2">
+        {/* account */}
+        <Card className="flex flex-col">
+          <CardHeader className="pb-3">
+            <CardTitle className="flex items-center gap-2 text-base">
+              <KeyRound className="size-4 text-primary" aria-hidden />
+              Your Telegram account
+              {connected ? (
+                <Badge variant="success" className="ml-auto">
+                  Connected
+                </Badge>
+              ) : (
+                <Badge variant="secondary" className="ml-auto">
+                  Not connected
+                </Badge>
+              )}
+            </CardTitle>
+            <p className="text-sm text-muted-foreground">
+              Link your account (not a bot) to read posts from every channel you&apos;re in — full history import plus
+              automatic checks for new posts.
+            </p>
+          </CardHeader>
+          <CardContent className="mt-auto flex flex-col gap-3">
             {connected ? (
-              <Badge variant="success" className="ml-auto">
-                Connected
-              </Badge>
+              <>
+                <div className="text-sm">
+                  <span className="font-medium">{status?.account.phone}</span>
+                  {status?.account.connected_at && (
+                    <span className="text-muted-foreground"> · linked {timeAgo(status.account.connected_at)}</span>
+                  )}
+                </div>
+                <div className="flex gap-2">
+                  <Button variant="outline" size="sm" onClick={scrollToChannels}>
+                    <Radio className="size-3.5" aria-hidden />
+                    View channels
+                  </Button>
+                  <Button variant="ghost" size="sm" onClick={disconnect} disabled={busy}>
+                    <Unplug className="size-3.5" aria-hidden />
+                    Disconnect
+                  </Button>
+                </div>
+              </>
             ) : (
-              <Badge variant="secondary" className="ml-auto">
-                Not connected
-              </Badge>
-            )}
-          </CardTitle>
-          <p className="text-sm text-muted-foreground">
-            Link your account (not a bot) to read posts from every channel you're in — full history import plus
-            automatic checks for new posts.
-          </p>
-        </CardHeader>
-        <CardContent className="space-y-4">
-          {!connected && step === "idle" && (
-            <form onSubmit={requestCode} className="space-y-3">
-              <div className="grid sm:grid-cols-3 gap-3">
-                <div className="space-y-1.5">
-                  <Label htmlFor="tg-api-id">API id</Label>
-                  <Input
-                    id="tg-api-id"
-                    name="api_id"
-                    inputMode="numeric"
-                    placeholder="123456"
-                    value={apiId}
-                    onChange={(e) => setApiId(e.target.value)}
-                    required
-                  />
-                </div>
-                <div className="space-y-1.5">
-                  <Label htmlFor="tg-api-hash">API hash</Label>
-                  <Input
-                    id="tg-api-hash"
-                    name="api_hash"
-                    placeholder="32-char hash"
-                    value={apiHash}
-                    onChange={(e) => setApiHash(e.target.value)}
-                    required
-                  />
-                </div>
-                <div className="space-y-1.5">
-                  <Label htmlFor="tg-phone">Phone number</Label>
-                  <Input
-                    id="tg-phone"
-                    name="phone"
-                    type="tel"
-                    placeholder="+92 300 1234567"
-                    value={phone}
-                    onChange={(e) => setPhone(e.target.value)}
-                    required
-                  />
-                </div>
-              </div>
-              <p className="text-xs text-muted-foreground">
-                Get the API id and hash free at{" "}
-                <a
-                  href="https://my.telegram.org"
-                  target="_blank"
-                  rel="noreferrer"
-                  className="underline underline-offset-2 hover:text-foreground"
-                >
-                  my.telegram.org
-                </a>{" "}
-                → API development tools. Telegram then sends you a login code in the app.
-              </p>
-              {authError && (
-                <p className="text-sm text-destructive" role="alert">
-                  {authError}
-                </p>
-              )}
-              <Button type="submit" disabled={authBusy}>
+              <Button className="self-start" onClick={openWizard}>
                 <Plug className="size-4" aria-hidden />
-                {authBusy ? "Sending code…" : "Send login code"}
+                Connect account
               </Button>
-            </form>
-          )}
+            )}
+          </CardContent>
+        </Card>
 
-          {!connected && step === "code" && (
-            <form onSubmit={confirmCode} className="space-y-3 max-w-sm">
-              <div className="space-y-1.5">
-                <Label htmlFor="tg-code">Login code</Label>
-                <Input
-                  id="tg-code"
-                  name="code"
-                  inputMode="numeric"
-                  placeholder="12345"
-                  value={code}
-                  onChange={(e) => setCode(e.target.value)}
-                  required
-                  autoFocus
-                />
-              </div>
-              <p className="text-xs text-muted-foreground">
-                We sent a code to {phone}. It expires in a few minutes — request a new one if needed.
-              </p>
-              {authError && (
-                <p className="text-sm text-destructive" role="alert">
-                  {authError}
-                </p>
+        {/* bot */}
+        <Card className="flex flex-col">
+          <CardHeader className="pb-3">
+            <CardTitle className="flex items-center gap-2 text-base">
+              <Bot className="size-4 text-primary" aria-hidden />
+              Bot for instant delivery
+              {status?.bot.connected && status?.bot.username && (
+                <Badge variant="success" className="ml-auto">
+                  @{status.bot.username}
+                </Badge>
               )}
-              <div className="flex gap-2">
-                <Button type="submit" disabled={authBusy}>
-                  {authBusy ? "Connecting…" : "Connect account"}
-                </Button>
-                <Button
-                  type="button"
-                  variant="ghost"
-                  onClick={() => {
-                    setStep("idle");
-                    setAuthError("");
-                    setCode("");
-                  }}
-                >
-                  Back
-                </Button>
-              </div>
-            </form>
-          )}
-
-          {connected && (
-            <div className="flex flex-wrap items-center gap-3">
-              <div className="text-sm">
-                <span className="font-medium">{status?.account.phone}</span>
-                {status?.account.connected_at && (
-                  <span className="text-muted-foreground"> · linked {timeAgo(status.account.connected_at)}</span>
-                )}
-              </div>
-              <div className="ml-auto flex gap-2">
-                <Button variant="outline" size="sm" onClick={loadChannels} disabled={channelsBusy}>
-                  <RefreshCw className={`size-3.5 ${channelsBusy ? "animate-spin" : ""}`} aria-hidden />
-                  Refresh channels
-                </Button>
-                <Button variant="ghost" size="sm" onClick={disconnect} disabled={authBusy}>
+            </CardTitle>
+            <p className="text-sm text-muted-foreground">
+              Optional: for channels you own, add the bot as an admin and new posts arrive instantly via webhook — no
+              checking required. Works alongside your account connection.
+            </p>
+          </CardHeader>
+          <CardContent className="mt-auto space-y-3">
+            {status?.bot.connected ? (
+              <div className="flex items-center gap-3">
+                <p className="text-sm text-muted-foreground flex-1">
+                  Webhook is live for channels where this bot is admin.
+                </p>
+                <Button variant="ghost" size="sm" onClick={removeBot} disabled={botBusy}>
                   <Unplug className="size-3.5" aria-hidden />
-                  Disconnect
+                  Remove
                 </Button>
               </div>
-            </div>
-          )}
-        </CardContent>
-      </Card>
+            ) : (
+              <>
+                <form onSubmit={saveBot} className="flex flex-col sm:flex-row gap-2.5 sm:items-end">
+                  <div className="space-y-1.5 flex-1 min-w-0">
+                    <Label htmlFor="tg-bot-token">Bot token</Label>
+                    <Input
+                      id="tg-bot-token"
+                      name="bot_token"
+                      placeholder="123456789:AAH…"
+                      value={botToken}
+                      onChange={(e) => setBotToken(e.target.value)}
+                      required
+                    />
+                  </div>
+                  <Button type="submit" disabled={botBusy} className="sm:shrink-0">
+                    <PlugZap className="size-4" aria-hidden />
+                    {botBusy ? "Connecting…" : "Connect bot"}
+                  </Button>
+                </form>
+                <p className="text-xs text-muted-foreground">
+                  Create one with{" "}
+                  <a
+                    href="https://t.me/BotFather"
+                    target="_blank"
+                    rel="noreferrer"
+                    className="underline underline-offset-2 hover:text-foreground"
+                  >
+                    @BotFather
+                  </a>
+                  , then add it as an admin to each channel you want realtime delivery from.
+                </p>
+              </>
+            )}
+          </CardContent>
+        </Card>
+      </div>
 
       {/* ------------------------------------------------ channels */}
       {connected && (
-        <Card>
+        <Card id="channels" className="scroll-mt-6">
           <CardHeader className="pb-3">
             <CardTitle className="flex items-center gap-2 text-base">
               <Radio className="size-4 text-primary" aria-hidden />
@@ -500,21 +620,22 @@ export default function TelegramPage() {
             </p>
           </CardHeader>
           <CardContent className="space-y-3">
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               <Button variant="outline" size="sm" onClick={checkNow} disabled={syncing || channelsBusy}>
-                <RefreshCw className={`size-3.5 ${syncing ? "animate-spin" : ""}`} aria-hidden />
+                <RefreshCw className={cn("size-3.5", syncing && "animate-spin")} aria-hidden />
                 {syncing ? "Checking…" : "Check for new posts"}
               </Button>
               <Button variant="outline" size="sm" onClick={() => void processRemaining()} disabled={processing}>
-                <Download className={`size-3.5 ${processing ? "animate-spin" : ""}`} aria-hidden />
+                <Loader2 className={cn("size-3.5", processing && "animate-spin")} aria-hidden />
                 {processing ? "Running pipeline…" : "Run pipeline on queued posts"}
+              </Button>
+              <Button variant="ghost" size="sm" onClick={loadChannels} disabled={channelsBusy}>
+                <RefreshCw className={cn("size-3.5", channelsBusy && "animate-spin")} aria-hidden />
+                Refresh list
               </Button>
             </div>
 
-            {channelsError && (
-              <ErrorState what="channel list" error={channelsError} onRetry={loadChannels} />
-            )}
-
+            {channelsError && <ErrorState what="channel list" error={channelsError} onRetry={loadChannels} />}
             {channelsBusy && !channels && <FormSkeleton />}
 
             {channels && channels.length === 0 && !channelsError && (
@@ -543,7 +664,7 @@ export default function TelegramPage() {
                         disabled={busyThis || importing !== null}
                         onClick={() => importChannel(ch, info?.before ?? undefined)}
                       >
-                        <Download className={`size-3.5 ${busyThis ? "animate-spin" : ""}`} aria-hidden />
+                        <Download className={cn("size-3.5", busyThis && "animate-spin")} aria-hidden />
                         {busyThis
                           ? "Importing…"
                           : info?.before
@@ -569,68 +690,278 @@ export default function TelegramPage() {
         </Card>
       )}
 
-      {/* ------------------------------------------------ bot */}
-      <Card>
-        <CardHeader className="pb-3">
-          <CardTitle className="flex items-center gap-2 text-base">
-            <Bot className="size-4 text-primary" aria-hidden />
-            Bot for instant delivery
-            {status?.bot.connected && status?.bot.username && (
-              <Badge variant="success" className="ml-auto">
-                @{status.bot.username}
-              </Badge>
-            )}
-          </CardTitle>
-          <p className="text-sm text-muted-foreground">
-            Optional but recommended for channels you own: add the bot as an admin and new posts arrive instantly via
-            webhook (no checking required). The account connection above covers history and channels you've merely
-            joined.
-          </p>
-        </CardHeader>
-        <CardContent>
-          {status?.bot.connected ? (
-            <div className="flex items-center gap-3">
-              <p className="text-sm text-muted-foreground flex-1">
-                Webhook is live — posts from channels where this bot is admin flow straight into the pipeline.
-              </p>
-              <Button variant="ghost" size="sm" onClick={removeBot} disabled={botBusy}>
-                <Unplug className="size-3.5" aria-hidden />
-                Remove bot
-              </Button>
-            </div>
-          ) : (
-            <form onSubmit={saveBot} className="flex flex-wrap items-end gap-3">
-              <div className="space-y-1.5 flex-1 min-w-[280px]">
-                <Label htmlFor="tg-bot-token">Bot token</Label>
-                <Input
-                  id="tg-bot-token"
-                  name="bot_token"
-                  placeholder="123456789:AAH…"
-                  value={botToken}
-                  onChange={(e) => setBotToken(e.target.value)}
-                  required
-                />
+      {/* ------------------------------------------------ connection wizard */}
+      <Dialog open={wizOpen} onOpenChange={setWizOpen}>
+        <DialogContent className="sm:max-w-xl max-h-[85vh] overflow-y-auto">
+          <DialogHeader className="space-y-3">
+            <WizardStepper current={wizStep} />
+            <DialogTitle>
+              {wizStep === 1 && "Set up your API credentials"}
+              {wizStep === 2 && "Enter your credentials"}
+              {wizStep === 3 && "Verify your phone number"}
+              {wizStep === 4 && "Connection result"}
+            </DialogTitle>
+            <DialogDescription>
+              {wizStep === 1 &&
+                "One-time setup at my.telegram.org — the values below are exactly what to paste there."}
+              {wizStep === 2 && "Copy the App api_id and App api_hash shown after creating the application."}
+              {wizStep === 3 && "Telegram sends a login code to your app; enter it to authorize this server."}
+              {wizStep === 4 && "Here's how the connection went."}
+            </DialogDescription>
+          </DialogHeader>
+
+          <div className="space-y-4">
+            <StepBanner banner={banner} busy={busy && wizStep === 3 && codeSent && !banner} />
+
+            {/* ---- step 1: instructions + copyable app details ---- */}
+            {wizStep === 1 && (
+              <div className="space-y-3.5">
+                <ol className="space-y-2.5 text-sm">
+                  <li className="flex items-start gap-2.5">
+                    <span className="size-5 rounded-full bg-primary/15 text-primary text-[10px] font-semibold flex items-center justify-center shrink-0 mt-0.5">
+                      1
+                    </span>
+                    <div className="flex-1">
+                      Open{" "}
+                      <a
+                        href="https://my.telegram.org/apps"
+                        target="_blank"
+                        rel="noreferrer"
+                        className="underline underline-offset-2 font-medium"
+                      >
+                        my.telegram.org
+                      </a>{" "}
+                      and log in with your Telegram number, then click{" "}
+                      <span className="font-medium">API development tools</span> in the top menu.
+                      <div className="mt-2">
+                        <Button variant="outline" size="sm" asChild>
+                          <a href="https://my.telegram.org/apps" target="_blank" rel="noreferrer">
+                            <ExternalLink className="size-3.5" aria-hidden />
+                            Open my.telegram.org
+                          </a>
+                        </Button>
+                      </div>
+                    </div>
+                  </li>
+                  <li className="flex items-start gap-2.5">
+                    <span className="size-5 rounded-full bg-primary/15 text-primary text-[10px] font-semibold flex items-center justify-center shrink-0 mt-0.5">
+                      2
+                    </span>
+                    <div className="flex-1">
+                      Choose <span className="font-medium">Create application</span> and fill it in with these values
+                      (each row copies with one click):
+                    </div>
+                  </li>
+                </ol>
+
+                <div className="space-y-2 pl-8">
+                  <CopyRow label="App title" value="Social Bot TG" mono={false} />
+                  <CopyRow label="Short name (alphanumeric)" value="SocialBotTG" />
+                  <CopyRow label="URL" value={origin} />
+                  <CopyRow
+                    label="Description"
+                    value="Connects my Telegram channels to the SocialBot content pipeline for import and publishing."
+                    mono={false}
+                  />
+                  <CopyRow label="Platform" value="Web" mono={false} />
+                </div>
+
+                <p className="text-xs text-muted-foreground pl-8">
+                  After saving, Telegram shows an <span className="font-medium">App api_id</span> and{" "}
+                  <span className="font-medium">App api_hash</span> — keep them ready for the next step.
+                </p>
               </div>
-              <Button type="submit" disabled={botBusy}>
-                <PlugZap className="size-4" aria-hidden />
-                {botBusy ? "Connecting…" : "Connect bot"}
+            )}
+
+            {/* ---- step 2: credentials ---- */}
+            {wizStep === 2 && (
+              <div className="space-y-3.5">
+                <div className="space-y-1.5">
+                  <Label htmlFor="wiz-api-id">App api_id</Label>
+                  <Input
+                    id="wiz-api-id"
+                    name="api_id"
+                    inputMode="numeric"
+                    placeholder="123456"
+                    value={apiId}
+                    onChange={(e) => setApiId(e.target.value)}
+                    autoFocus
+                  />
+                </div>
+                <div className="space-y-1.5">
+                  <Label htmlFor="wiz-api-hash">App api_hash</Label>
+                  <Input
+                    id="wiz-api-hash"
+                    name="api_hash"
+                    className="font-mono"
+                    placeholder="32-character hex string"
+                    value={apiHash}
+                    onChange={(e) => setApiHash(e.target.value)}
+                  />
+                </div>
+                <p className="text-xs text-muted-foreground">
+                  Both are shown right after you create the application on my.telegram.org.
+                </p>
+              </div>
+            )}
+
+            {/* ---- step 3: phone + OTP ---- */}
+            {wizStep === 3 && (
+              <div className="space-y-3.5">
+                <div className="space-y-1.5">
+                  <Label htmlFor="wiz-phone">Phone number with country code</Label>
+                  <Input
+                    id="wiz-phone"
+                    name="phone"
+                    type="tel"
+                    placeholder="+92 300 1234567"
+                    value={phone}
+                    onChange={(e) => setPhone(e.target.value)}
+                    disabled={codeSent}
+                  />
+                </div>
+
+                {!codeSent ? (
+                  <Button onClick={sendCode} disabled={busy || !phone.trim() || !apiId.trim() || !apiHash.trim()}>
+                    {busy ? <Loader2 className="size-4 animate-spin" aria-hidden /> : <Plug className="size-4" aria-hidden />}
+                    {busy ? "Sending…" : "Send login code"}
+                  </Button>
+                ) : (
+                  <>
+                    <div className="space-y-1.5">
+                      <Label htmlFor="wiz-code">Login code</Label>
+                      <Input
+                        id="wiz-code"
+                        name="code"
+                        inputMode="numeric"
+                        placeholder="12345"
+                        value={code}
+                        onChange={(e) => setCode(e.target.value)}
+                        autoFocus
+                        className="tracking-widest"
+                      />
+                    </div>
+                    <p className="text-xs text-muted-foreground">
+                      Open Telegram — the code arrives as a message from the official Telegram account and expires in
+                      about a minute.{" "}
+                      <button
+                        type="button"
+                        className="underline underline-offset-2 hover:text-foreground"
+                        onClick={() => {
+                          setCodeSent(false);
+                          setCode("");
+                          setBanner(null);
+                        }}
+                      >
+                        Use a different number
+                      </button>
+                    </p>
+                  </>
+                )}
+              </div>
+            )}
+
+            {/* ---- step 4: result + next steps ---- */}
+            {wizStep === 4 && banner?.type === "success" && (
+              <div className="space-y-3">
+                <p className="text-sm text-muted-foreground">You&apos;re all set. Next steps:</p>
+                <ul className="space-y-2 text-sm">
+                  {[
+                    "Your channel list is loading below — hit Import history on any channel you want.",
+                    "Flip Follow on channels whose new posts should be checked automatically.",
+                    "Optionally connect a bot in the card above for instant delivery in channels you own.",
+                  ].map((t) => (
+                    <li key={t} className="flex items-start gap-2.5">
+                      <CheckCircle2
+                        className="size-4 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5"
+                        aria-hidden
+                      />
+                      <span>{t}</span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+          </div>
+
+          {/* ---- footer actions per step ---- */}
+          <div className="flex items-center justify-between gap-2 border-t pt-4">
+            <div>
+              {wizStep > 1 && wizStep < 4 && (
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => {
+                    setWizStep(wizStep - 1);
+                    if (wizStep - 1 !== 3) setBanner(null);
+                  }}
+                >
+                  <ArrowLeft className="size-3.5" aria-hidden />
+                  Back
+                </Button>
+              )}
+              {wizStep === 4 && banner?.type !== "success" && (
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => {
+                    setWizStep(1);
+                    setCodeSent(false);
+                    setCode("");
+                    setBanner(null);
+                  }}
+                >
+                  <ArrowLeft className="size-3.5" aria-hidden />
+                  Start over
+                </Button>
+              )}
+              {wizStep === 1 && (
+                <Button variant="ghost" size="sm" onClick={() => setWizOpen(false)}>
+                  Cancel
+                </Button>
+              )}
+            </div>
+
+            {wizStep === 1 && (
+              <Button size="sm" onClick={() => setWizStep(2)}>
+                I have my credentials
+                <ArrowRight className="size-3.5" aria-hidden />
               </Button>
-            </form>
-          )}
-          <p className="text-xs text-muted-foreground mt-3">
-            Create one with{" "}
-            <a
-              href="https://t.me/BotFather"
-              target="_blank"
-              rel="noreferrer"
-              className="underline underline-offset-2 hover:text-foreground"
-            >
-              @BotFather
-            </a>
-            , then add it as an admin to each channel you want realtime delivery from.
-          </p>
-        </CardContent>
-      </Card>
+            )}
+            {wizStep === 2 && (
+              <Button
+                size="sm"
+                disabled={!apiId.trim() || !apiHash.trim()}
+                onClick={() => {
+                  setBanner(null);
+                  setWizStep(3);
+                }}
+              >
+                Continue to verification
+                <ArrowRight className="size-3.5" aria-hidden />
+              </Button>
+            )}
+            {wizStep === 3 && codeSent && (
+              <Button size="sm" onClick={verifyCode} disabled={busy || !code.trim()}>
+                {busy ? <Loader2 className="size-4 animate-spin" aria-hidden /> : null}
+                {busy ? "Checking…" : "Verify & connect"}
+              </Button>
+            )}
+            {wizStep === 4 && banner?.type === "success" && (
+              <Button
+                size="sm"
+                onClick={() => {
+                  setWizOpen(false);
+                  setTimeout(scrollToChannels, 150);
+                }}
+              >
+                Go to channels
+                <ArrowRight className="size-3.5" aria-hidden />
+              </Button>
+            )}
+          </div>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }
