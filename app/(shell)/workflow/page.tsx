@@ -2,7 +2,8 @@
 
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
-import { ChevronDown } from "lucide-react";
+import { ArrowDown, ArrowUp, ChevronDown, Plus, X } from "lucide-react";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -11,6 +12,7 @@ import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { ErrorState, FormSkeleton } from "@/components/async-state";
 import { api, UnauthorizedError } from "@/lib/client";
+import { STAGE_KEYS } from "@/lib/pipeline/plan";
 import { cn } from "@/lib/utils";
 
 type Stage = {
@@ -118,6 +120,8 @@ export default function WorkflowPage() {
   return (
     <div className="space-y-5">
       <PageHeader dirty={dirty} onSave={save} saving={saving} />
+
+      <AutomationsSection />
 
       <Card>
         <CardContent className="p-5 space-y-4">
@@ -614,6 +618,530 @@ function ModelSection() {
                 </span>
               )}
             </div>
+          </div>
+        )}
+      </CardContent>
+    </Card>
+  );
+}
+
+type Automation = {
+  id: number;
+  name: string;
+  enabled: boolean;
+  priority: number;
+  channel_ids: number[];
+  category_ids: number[];
+  stages: string[];
+  platforms: string[];
+  instructions: string;
+};
+
+const STAGE_LABELS: Record<string, string> = {
+  filter: "Filter",
+  categorize: "Categorize",
+  translate: "Translate",
+  rewrite: "Rewrite",
+  generate: "Generate",
+};
+
+function AutomationsSection() {
+  const [autos, setAutos] = useState<Automation[] | null>(null);
+  const [channels, setChannels] = useState<{ id: number; title: string; username: string | null }[]>([]);
+  const [categories, setCategories] = useState<{ id: number; name: string }[]>([]);
+  const [editing, setEditing] = useState<Automation | "new" | null>(null);
+  const [draft, setDraft] = useState<Automation | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+
+  async function load() {
+    try {
+      const [a, ch, ca] = await Promise.all([
+        api<Automation[]>("/automations"),
+        api<any[]>("/channels").catch(() => []),
+        api<any[]>("/categories").catch(() => []),
+      ]);
+      setAutos(a);
+      setChannels(ch);
+      setCategories(ca);
+      setLoadError(null);
+    } catch (ex: any) {
+      if (ex instanceof UnauthorizedError) {
+        window.location.href = "/login";
+        return;
+      }
+      setLoadError(ex?.message || "Couldn't load workflows.");
+    }
+  }
+
+  useEffect(() => {
+    load();
+  }, []);
+
+  function startEdit(a: Automation | null) {
+    setDraft(
+      a
+        ? { ...a }
+        : {
+            id: 0,
+            name: "",
+            enabled: true,
+            priority: 0,
+            channel_ids: [],
+            category_ids: [],
+            stages: ["filter", "categorize", "translate", "rewrite", "generate"],
+            platforms: ["blog", "x"],
+            instructions: "",
+          }
+    );
+    setEditing(a ?? "new");
+  }
+
+  async function saveDraft() {
+    if (!draft) return;
+    setSaving(true);
+    try {
+      if (editing === "new") await api("/automations", { method: "POST", body: draft });
+      else await api(`/automations/${draft.id}`, { method: "PATCH", body: draft });
+      toast.success("Workflow saved");
+      setEditing(null);
+      setDraft(null);
+      await load();
+    } catch (ex: any) {
+      toast.error(
+        ex instanceof UnauthorizedError
+          ? "Your session expired. Sign in again."
+          : `Couldn't save: ${ex.message}`
+      );
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function toggleEnabled(a: Automation, enabled: boolean) {
+    setAutos((prev) => (prev ? prev.map((x) => (x.id === a.id ? { ...x, enabled } : x)) : prev));
+    try {
+      await api(`/automations/${a.id}`, { method: "PATCH", body: { ...a, enabled } });
+    } catch (ex: any) {
+      toast.error(`Couldn't update: ${ex?.message || "server error"}`);
+      load();
+    }
+  }
+
+  async function remove(a: Automation) {
+    if (!window.confirm(`Delete workflow "${a.name}"?`)) return;
+    try {
+      await api(`/automations/${a.id}`, { method: "DELETE" });
+      toast.success("Workflow deleted");
+      await load();
+    } catch (ex: any) {
+      toast.error(`Couldn't delete: ${ex?.message || "server error"}`);
+    }
+  }
+
+  const toggleInt = (arr: number[], id: number) =>
+    arr.includes(id) ? arr.filter((x) => x !== id) : [...arr, id];
+  const toggleStr = (arr: string[], k: string) =>
+    arr.includes(k) ? arr.filter((x) => x !== k) : [...arr, k];
+  const move = (arr: any[], i: number, dir: -1 | 1) => {
+    const j = i + dir;
+    if (j < 0 || j >= arr.length) return arr;
+    const n = [...arr];
+    [n[i], n[j]] = [n[j], n[i]];
+    return n;
+  };
+
+  const scopeText = (ids: number[], all: { id: number; title?: string; name?: string }[], anyLabel: string) => {
+    if (ids.length === 0) return anyLabel;
+    const names = ids
+      .map((id) => all.find((x) => x.id === id))
+      .map((x) => (x as any)?.title || (x as any)?.name || "?");
+    return names.join(", ");
+  };
+
+  if (loadError) {
+    return (
+      <Card>
+        <CardContent className="p-5">
+          <ErrorState what="routing workflows" error={loadError} onRetry={load} />
+        </CardContent>
+      </Card>
+    );
+  }
+
+  if (!autos) {
+    return (
+      <Card>
+        <CardContent className="p-5">
+          <FormSkeleton fields={4} />
+        </CardContent>
+      </Card>
+    );
+  }
+
+  return (
+    <Card>
+      <CardContent className="p-5 space-y-4">
+        <div className="flex items-start justify-between gap-4 flex-wrap">
+          <div>
+            <h2 className="text-base font-semibold">Routing workflows</h2>
+            <p className="text-sm text-muted-foreground mt-1">
+              Send channels and categories through custom processing queues and content outputs —
+              a lightweight n8n/Zapier for this pipeline.
+            </p>
+          </div>
+          {!editing && (
+            <Button onClick={() => startEdit(null)}>
+              <Plus className="size-4 mr-1.5" aria-hidden />
+              New workflow
+            </Button>
+          )}
+        </div>
+
+        {editing && draft ? (
+          <div className="space-y-5 rounded-lg border p-4">
+            <div className="grid gap-4 sm:grid-cols-[1fr_130px]">
+              <div>
+                <Label className={SECTION_LABEL} htmlFor="auto-name">
+                  Name
+                </Label>
+                <Input
+                  id="auto-name"
+                  className="mt-1.5"
+                  value={draft.name}
+                  onChange={(e) => setDraft({ ...draft, name: e.target.value })}
+                  placeholder="e.g. AI news → full pipeline"
+                />
+              </div>
+              <div>
+                <Label className={SECTION_LABEL} htmlFor="auto-prio">
+                  Priority
+                </Label>
+                <Input
+                  id="auto-prio"
+                  className="mt-1.5"
+                  type="number"
+                  value={draft.priority}
+                  onChange={(e) => setDraft({ ...draft, priority: Number(e.target.value) || 0 })}
+                />
+                <p className="text-xs text-muted-foreground mt-1">Higher wins on conflicts</p>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-2">
+              <Switch
+                id="auto-enabled"
+                checked={draft.enabled}
+                onCheckedChange={(v) => setDraft({ ...draft, enabled: v })}
+              />
+              <Label htmlFor="auto-enabled" className="text-sm font-medium">
+                Enabled
+              </Label>
+            </div>
+
+            {/* channels */}
+            <div>
+              <div className="flex items-center gap-2">
+                <Switch
+                  id="auto-any-ch"
+                  checked={draft.channel_ids.length === 0}
+                  onCheckedChange={(v) =>
+                    setDraft({
+                      ...draft,
+                      channel_ids: v ? [] : channels.length ? [channels[0].id] : [],
+                    })
+                  }
+                />
+                <Label htmlFor="auto-any-ch" className="text-sm font-medium">
+                  Any channel
+                </Label>
+                {draft.channel_ids.length > 0 && (
+                  <span className="text-xs text-muted-foreground">
+                    {draft.channel_ids.length} selected
+                  </span>
+                )}
+              </div>
+              {draft.channel_ids.length > 0 && (
+                <div className="mt-2 max-h-52 overflow-auto rounded-md border p-3 space-y-1.5">
+                  {channels.length === 0 && (
+                    <p className="text-sm text-muted-foreground">
+                      No channels yet — connect on the Telegram page.
+                    </p>
+                  )}
+                  {channels.map((ch) => (
+                    <label key={ch.id} className="flex items-center gap-2 text-sm cursor-pointer">
+                      <input
+                        type="checkbox"
+                        className="accent-primary size-3.5"
+                        checked={draft.channel_ids.includes(ch.id)}
+                        onChange={() =>
+                          setDraft({ ...draft, channel_ids: toggleInt(draft.channel_ids, ch.id) })
+                        }
+                      />
+                      <span className="truncate">{ch.title}</span>
+                      {ch.username && (
+                        <span className="text-muted-foreground text-xs">@{ch.username}</span>
+                      )}
+                    </label>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            {/* categories */}
+            <div>
+              <div className="flex items-center gap-2">
+                <Switch
+                  id="auto-any-cat"
+                  checked={draft.category_ids.length === 0}
+                  onCheckedChange={(v) =>
+                    setDraft({
+                      ...draft,
+                      category_ids: v ? [] : categories.length ? [categories[0].id] : [],
+                    })
+                  }
+                />
+                <Label htmlFor="auto-any-cat" className="text-sm font-medium">
+                  Any category
+                </Label>
+                {draft.category_ids.length > 0 && (
+                  <span className="text-xs text-muted-foreground">
+                    {draft.category_ids.length} selected
+                  </span>
+                )}
+              </div>
+              {draft.category_ids.length > 0 && (
+                <div className="mt-2 max-h-44 overflow-auto rounded-md border p-3 space-y-1.5">
+                  {categories.map((c) => (
+                    <label key={c.id} className="flex items-center gap-2 text-sm cursor-pointer">
+                      <input
+                        type="checkbox"
+                        className="accent-primary size-3.5"
+                        checked={draft.category_ids.includes(c.id)}
+                        onChange={() =>
+                          setDraft({
+                            ...draft,
+                            category_ids: toggleInt(draft.category_ids, c.id),
+                          })
+                        }
+                      />
+                      <span>{c.name}</span>
+                    </label>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            {/* queue */}
+            <div>
+              <Label className={SECTION_LABEL}>Processing queue</Label>
+              <p className="text-xs text-muted-foreground mt-1">
+                Stages run top to bottom. Filter and categorize always read the original text.
+              </p>
+              <div className="mt-2 space-y-1.5">
+                {draft.stages.length === 0 && (
+                  <p className="text-sm text-muted-foreground">
+                    No stages selected — posts will only be recorded.
+                  </p>
+                )}
+                {draft.stages.map((k, i) => (
+                  <div
+                    key={k}
+                    className="flex items-center gap-2 rounded-md border px-3 py-1.5 text-sm"
+                  >
+                    <span className="text-muted-foreground w-4 text-right" aria-hidden>
+                      {i + 1}
+                    </span>
+                    <span className="flex-1 font-medium">{STAGE_LABELS[k] || k}</span>
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      className="h-7 px-2"
+                      aria-label={`Move ${STAGE_LABELS[k]} up`}
+                      disabled={i === 0}
+                      onClick={() => setDraft({ ...draft, stages: move(draft.stages, i, -1) })}
+                    >
+                      <ArrowUp className="size-3.5" aria-hidden />
+                    </Button>
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      className="h-7 px-2"
+                      aria-label={`Move ${STAGE_LABELS[k]} down`}
+                      disabled={i === draft.stages.length - 1}
+                      onClick={() => setDraft({ ...draft, stages: move(draft.stages, i, 1) })}
+                    >
+                      <ArrowDown className="size-3.5" aria-hidden />
+                    </Button>
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      className="h-7 px-2 text-destructive"
+                      aria-label={`Remove ${STAGE_LABELS[k]} from queue`}
+                      onClick={() =>
+                        setDraft({ ...draft, stages: draft.stages.filter((x) => x !== k) })
+                      }
+                    >
+                      <X className="size-3.5" aria-hidden />
+                    </Button>
+                  </div>
+                ))}
+              </div>
+              {STAGE_KEYS.filter((k) => !draft.stages.includes(k)).length > 0 && (
+                <div className="mt-2 flex items-center gap-2 flex-wrap">
+                  <span className="text-xs text-muted-foreground">Add stage:</span>
+                  {STAGE_KEYS.filter((k) => !draft.stages.includes(k)).map((k) => (
+                    <Button
+                      key={k}
+                      variant="outline"
+                      size="sm"
+                      className="h-7"
+                      onClick={() => setDraft({ ...draft, stages: [...draft.stages, k] })}
+                    >
+                      + {STAGE_LABELS[k]}
+                    </Button>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            {/* platforms */}
+            <div>
+              <Label className={SECTION_LABEL}>Content to generate</Label>
+              <div className="mt-2 flex gap-2 flex-wrap">
+                {PLATS.map((p) => (
+                  <button
+                    key={p}
+                    type="button"
+                    onClick={() => setDraft({ ...draft, platforms: toggleStr(draft.platforms, p) })}
+                    className={cn(
+                      "rounded-full border px-3 py-1 text-sm transition",
+                      draft.platforms.includes(p)
+                        ? "bg-primary text-primary-foreground border-primary"
+                        : "text-muted-foreground border-input hover:bg-accent"
+                    )}
+                    aria-pressed={draft.platforms.includes(p)}
+                  >
+                    {PLAT_LABEL[p]}
+                  </button>
+                ))}
+              </div>
+              {draft.platforms.length === 0 && (
+                <p className="text-xs text-muted-foreground mt-1">
+                  None selected — inherits the pipeline&apos;s default outputs.
+                </p>
+              )}
+            </div>
+
+            {/* instructions */}
+            <div>
+              <Label className={SECTION_LABEL} htmlFor="auto-instructions">
+                How to process (optional)
+              </Label>
+              <Textarea
+                id="auto-instructions"
+                className="mt-1.5"
+                rows={3}
+                value={draft.instructions}
+                onChange={(e) => setDraft({ ...draft, instructions: e.target.value })}
+                placeholder="Guidance appended to rewrite & generate prompts — tone, audience, formatting rules…"
+              />
+            </div>
+
+            <div className="flex items-center gap-3">
+              <Button onClick={saveDraft} disabled={saving || !draft.name.trim()}>
+                {saving ? "Saving…" : "Save workflow"}
+              </Button>
+              <Button
+                variant="outline"
+                onClick={() => {
+                  setEditing(null);
+                  setDraft(null);
+                }}
+                disabled={saving}
+              >
+                Cancel
+              </Button>
+            </div>
+          </div>
+        ) : autos.length === 0 ? (
+          <p className="text-sm text-muted-foreground">
+            No routing workflows yet — create one to send specific channels or categories through
+            a custom queue.
+          </p>
+        ) : (
+          <div className="space-y-3">
+            {autos.map((a) => (
+              <div key={a.id} className="rounded-lg border p-4 space-y-2">
+                <div className="flex items-center gap-3 flex-wrap">
+                  <span className="font-medium text-sm">{a.name}</span>
+                  {a.priority > 0 && (
+                    <Badge variant="outline" className="text-xs">
+                      priority {a.priority}
+                    </Badge>
+                  )}
+                  {!a.enabled && (
+                    <Badge variant="warning" className="text-xs">
+                      paused
+                    </Badge>
+                  )}
+                  <div className="ml-auto flex items-center gap-1">
+                    <Switch
+                      checked={a.enabled}
+                      onCheckedChange={(v) => toggleEnabled(a, v)}
+                      aria-label={`Enable ${a.name}`}
+                    />
+                    <Button variant="ghost" size="sm" onClick={() => startEdit(a)}>
+                      Edit
+                    </Button>
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      className="text-destructive"
+                      onClick={() => remove(a)}
+                    >
+                      Delete
+                    </Button>
+                  </div>
+                </div>
+                <p className="text-sm text-muted-foreground">
+                  <span className="text-foreground">Scope:</span>{" "}
+                  {scopeText(a.channel_ids, channels, "Any channel")} ·{" "}
+                  {scopeText(a.category_ids, categories, "Any category")}
+                </p>
+                <div className="flex items-center gap-1.5 flex-wrap">
+                  <span className="text-xs text-muted-foreground">Queue:</span>
+                  {a.stages.length === 0 && (
+                    <span className="text-xs text-muted-foreground">none</span>
+                  )}
+                  {a.stages.map((k, i) => (
+                    <span key={k} className="flex items-center gap-1">
+                      {i > 0 && (
+                        <span className="text-muted-foreground text-xs" aria-hidden>
+                          →
+                        </span>
+                      )}
+                      <Badge variant="outline" className="text-xs font-normal">
+                        {STAGE_LABELS[k] || k}
+                      </Badge>
+                    </span>
+                  ))}
+                </div>
+                {a.platforms.length > 0 && (
+                  <div className="flex items-center gap-1.5 flex-wrap">
+                    <span className="text-xs text-muted-foreground">Generates:</span>
+                    {a.platforms.map((p) => (
+                      <Badge key={p} variant="secondary" className="text-xs font-normal">
+                        {PLAT_LABEL[p] || p}
+                      </Badge>
+                    ))}
+                  </div>
+                )}
+                {a.instructions && (
+                  <p className="text-xs text-muted-foreground line-clamp-2">{a.instructions}</p>
+                )}
+              </div>
+            ))}
           </div>
         )}
       </CardContent>
