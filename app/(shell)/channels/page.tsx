@@ -198,8 +198,10 @@ function ChannelDialog({
         </DialogHeader>
         <div className="space-y-3.5">
           <div>
-            <Label>Chat ID</Label>
+            <Label htmlFor="ch-chatid">Chat ID</Label>
             <Input
+              id="ch-chatid"
+              name="chatid"
               value={chatId}
               onChange={(e) => setChatId(e.target.value)}
               disabled={!!channel}
@@ -208,20 +210,22 @@ function ChannelDialog({
             />
           </div>
           <div>
-            <Label>Title</Label>
-            <Input value={title} onChange={(e) => setTitle(e.target.value)} className="mt-1.5" />
+            <Label htmlFor="ch-title">Title</Label>
+            <Input id="ch-title" name="title" value={title} onChange={(e) => setTitle(e.target.value)} className="mt-1.5" />
           </div>
           <div>
-            <Label>Username (no @)</Label>
-            <Input value={username} onChange={(e) => setUsername(e.target.value)} className="mt-1.5" />
+            <Label htmlFor="ch-username">Username (no @)</Label>
+            <Input id="ch-username" name="username" value={username} onChange={(e) => setUsername(e.target.value)} className="mt-1.5" />
           </div>
           <div>
-            <Label>Description / topic (used for filtering context)</Label>
-            <Textarea rows={2} value={desc} onChange={(e) => setDesc(e.target.value)} className="mt-1.5" />
+            <Label htmlFor="ch-desc">Description / topic (used for filtering context)</Label>
+            <Textarea id="ch-desc" name="description" rows={2} value={desc} onChange={(e) => setDesc(e.target.value)} className="mt-1.5" />
           </div>
           <div>
-            <Label>Default language</Label>
+            <Label htmlFor="ch-lang">Default language</Label>
             <select
+              id="ch-lang"
+              name="language"
               className="mt-1.5 w-full h-9 rounded-md border border-input bg-background px-3 text-sm focus-visible:outline-none focus-visible:ring-1 ring-ring"
               value={lang}
               onChange={(e) => setLang(e.target.value)}

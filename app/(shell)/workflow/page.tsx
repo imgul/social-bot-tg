@@ -138,8 +138,10 @@ export default function WorkflowPage() {
               Auto-publish approved posts (no manual send)
             </label>
             <div className="flex items-center gap-3 text-sm">
-              <span>Target language for output</span>
+              <Label htmlFor="wf-target">Target language for output</Label>
               <select
+                id="wf-target"
+                name="target_language"
                 className="h-9 rounded-md border border-input bg-transparent px-3 text-sm focus-visible:outline-none focus-visible:ring-1 ring-ring"
                 value={wf.settings.target_language || "en"}
                 onChange={(e) => patch((w) => (w.settings.target_language = e.target.value))}
@@ -196,8 +198,10 @@ export default function WorkflowPage() {
               <CardContent className="border-t space-y-4">
                 {s.prompt ? (
                   <div>
-                    <Label className={SECTION_LABEL}>Prompt template</Label>
+                    <Label className={SECTION_LABEL} htmlFor={`wf-prompt-${s.id}`}>Prompt template</Label>
                     <Textarea
+                      id={`wf-prompt-${s.id}`}
+                      name={`prompt_${s.key}`}
                       rows={8}
                       className="mt-1.5 font-mono text-xs"
                       value={s.prompt}
@@ -254,8 +258,10 @@ export default function WorkflowPage() {
 
                 {s.key === "translate" && (
                   <div>
-                    <Label className={SECTION_LABEL}>Stage target language</Label>
+                    <Label className={SECTION_LABEL} htmlFor={`wf-lang-${s.id}`}>Stage target language</Label>
                     <Input
+                      id={`wf-lang-${s.id}`}
+                      name={`target_language_${s.key}`}
                       className="mt-1.5 w-40"
                       value={s.config.target_language || ""}
                       placeholder="en"
@@ -271,8 +277,10 @@ export default function WorkflowPage() {
 
                 {s.key === "filter" && (
                   <div>
-                    <Label className={SECTION_LABEL}>Min score to keep (0–1)</Label>
+                    <Label className={SECTION_LABEL} htmlFor={`wf-score-${s.id}`}>Min score to keep (0–1)</Label>
                     <Input
+                      id={`wf-score-${s.id}`}
+                      name={`min_score_${s.key}`}
                       type="number"
                       step="0.05"
                       min="0"
@@ -291,8 +299,10 @@ export default function WorkflowPage() {
 
                 {s.key === "publish" && (
                   <div>
-                    <Label className={SECTION_LABEL}>Mode</Label>
+                    <Label className={SECTION_LABEL} htmlFor={`wf-mode-${s.id}`}>Mode</Label>
                     <select
+                      id={`wf-mode-${s.id}`}
+                      name={`mode_${s.key}`}
                       className="mt-1.5 h-9 rounded-md border border-input bg-transparent px-3 text-sm focus-visible:outline-none focus-visible:ring-1 ring-ring"
                       value={s.config.mode || "manual"}
                       onChange={(e) =>

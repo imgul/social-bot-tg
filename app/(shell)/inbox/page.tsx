@@ -197,6 +197,8 @@ function Inbox() {
         </div>
         <div className="flex gap-2.5">
           <Input
+            id="inbox-q"
+            name="q"
             placeholder="Search posts…"
             value={query}
             onChange={(e) => setQuery(e.target.value)}

@@ -163,16 +163,16 @@ function CategoryDialog({
         </DialogHeader>
         <div className="space-y-3.5">
           <div>
-            <Label>Name</Label>
-            <Input value={name} onChange={(e) => setName(e.target.value)} className="mt-1.5" />
+            <Label htmlFor="cat-name">Name</Label>
+            <Input id="cat-name" name="name" value={name} onChange={(e) => setName(e.target.value)} className="mt-1.5" />
           </div>
           <div>
-            <Label>Description</Label>
-            <Textarea rows={2} value={desc} onChange={(e) => setDesc(e.target.value)} className="mt-1.5" />
+            <Label htmlFor="cat-desc">Description</Label>
+            <Textarea id="cat-desc" name="description" rows={2} value={desc} onChange={(e) => setDesc(e.target.value)} className="mt-1.5" />
           </div>
           <div>
-            <Label>Color</Label>
-            <Input type="color" value={color} onChange={(e) => setColor(e.target.value)} className="mt-1.5 h-10" />
+            <Label htmlFor="cat-color">Color</Label>
+            <Input id="cat-color" name="color" type="color" value={color} onChange={(e) => setColor(e.target.value)} className="mt-1.5 h-10" />
           </div>
           <label className="flex items-center gap-2.5 text-sm cursor-pointer">
             <Switch checked={enabled} onCheckedChange={setEnabled} /> Enabled
