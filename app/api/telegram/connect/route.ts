@@ -1,7 +1,18 @@
 /** Telegram connection management: account login flow + bot token. */
 
 import { requireAuth } from "@/lib/auth";
-import { accountStatus, confirmCode, disconnectAccount, getBotToken, requestCode, setBotToken } from "@/lib/tg";
+import { getSetting, setSetting } from "@/lib/db";
+import {
+  accountStatus,
+  confirmCode,
+  disconnectAccount,
+  getBotToken,
+  getWebhookInfo,
+  WEBHOOK_VERSION,
+  requestCode,
+  registerWebhook,
+  setBotToken,
+} from "@/lib/tg";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
@@ -11,6 +22,7 @@ export async function GET(req: Request) {
   if (denied) return denied;
   const [account, botToken] = await Promise.all([accountStatus(), getBotToken()]);
   let bot: { connected: boolean; username?: string } = { connected: !!botToken };
+  let webhook: { urlSet: boolean; pending: number; lastError: string | null } | null = null;
   if (botToken) {
     try {
       const res = await fetch(`https://api.telegram.org/bot${botToken}/getMe`, {
@@ -21,8 +33,20 @@ export async function GET(req: Request) {
     } catch {
       bot = { connected: false };
     }
+    if (bot.connected) {
+      // self-heal: re-register once per webhook version (v2 adds "message"
+      // to allowed_updates so DM forwards actually get delivered)
+      const version = await getSetting<string>("telegram_webhook_version", "");
+      if (version !== WEBHOOK_VERSION) {
+        const origin = new URL(req.url).origin;
+        const r = await registerWebhook(botToken, origin);
+        if (r.ok) await setSetting("telegram_webhook_version", WEBHOOK_VERSION);
+        else console.error("webhook resync failed:", r.error);
+      }
+      webhook = await getWebhookInfo(botToken);
+    }
   }
-  return Response.json({ account, bot });
+  return Response.json({ account, bot, webhook });
 }
 
 export async function POST(req: Request) {
@@ -64,19 +88,8 @@ export async function POST(req: Request) {
 
       // Point the webhook at this deployment so new posts arrive in realtime.
       const origin = new URL(req.url).origin;
-      const secret = process.env.TELEGRAM_WEBHOOK_SECRET;
-      const hookRes = await fetch(`https://api.telegram.org/bot${token}/setWebhook`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          url: `${origin}/api/telegram/webhook`,
-          ...(secret ? { secret_token: secret } : {}),
-          allowed_updates: ["channel_post", "edited_channel_post"],
-        }),
-        signal: AbortSignal.timeout(10_000),
-      });
-      const hook = await hookRes.json();
-      if (!hook?.ok) throw new Error(`Webhook setup failed: ${hook?.description || "unknown error"}`);
+      const hook = await registerWebhook(token, origin);
+      if (!hook.ok) throw new Error(`Webhook setup failed: ${hook.error || "unknown error"}`);
 
       await setBotToken(token);
       return Response.json({ ok: true, username: data.result.username });
