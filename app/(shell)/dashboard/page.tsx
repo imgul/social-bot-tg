@@ -67,7 +67,7 @@ export default function DashboardPage() {
     <div className="space-y-6">
       <PageHeader />
 
-      <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-3.5">
+      <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-2.5 sm:gap-3.5">
         <StatCard label="Total posts" value={stats.total_posts} />
         <StatCard
           label="Needs review"
@@ -165,10 +165,10 @@ function PageHeader() {
 
 function StatCard({ label, value, tone = "text-foreground" }: { label: string; value: number; tone?: string }) {
   return (
-    <Card>
-      <CardContent className="p-4">
-        <div className={`text-3xl font-semibold tnum leading-none ${tone}`}>{value}</div>
-        <div className="text-[11px] font-medium uppercase tracking-wider text-muted-foreground mt-1.5">{label}</div>
+    <Card className="min-w-0">
+      <CardContent className="p-3.5 sm:p-4">
+        <div className={`text-2xl sm:text-3xl font-semibold tnum leading-none ${tone}`}>{value}</div>
+        <div className="text-[11px] font-medium uppercase tracking-wider text-muted-foreground mt-1.5 leading-snug break-words">{label}</div>
       </CardContent>
     </Card>
   );

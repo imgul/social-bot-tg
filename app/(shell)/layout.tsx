@@ -9,11 +9,13 @@ import {
   LayoutDashboard,
   Link2,
   LogOut,
+  Menu,
   MessageCircle,
   Radio,
   Send,
   Tags,
   Workflow as WorkflowIcon,
+  X,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { ThemeToggle } from "@/components/theme-toggle";
@@ -37,6 +39,16 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
   const [ready, setReady] = useState(false);
   const [conn, setConn] = useState<{ tg: boolean; llm: boolean; llmModel?: string | null } | null>(null);
   const [inboxCount, setInboxCount] = useState(0);
+  const [menuOpen, setMenuOpen] = useState(false);
+
+  // close the mobile drawer on navigation and Escape
+  useEffect(() => setMenuOpen(false), [pathname]);
+  useEffect(() => {
+    if (!menuOpen) return;
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && setMenuOpen(false);
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [menuOpen]);
 
   useEffect(() => {
     let alive = true;
@@ -104,11 +116,53 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
 
   return (
     <div className="flex h-screen overflow-hidden">
-      <aside className="w-[230px] shrink-0 border-r bg-card flex flex-col">
+      {/* mobile top bar */}
+      <header className="lg:hidden fixed top-0 inset-x-0 z-40 h-14 border-b bg-card flex items-center gap-3 px-3">
+        <Button
+          variant="ghost"
+          size="sm"
+          className="h-9 w-9 p-0"
+          aria-label="Open menu"
+          onClick={() => setMenuOpen(true)}
+        >
+          <Menu className="size-5" aria-hidden />
+        </Button>
+        <span className="flex items-center gap-2 font-bold text-base tracking-tight">
+          <Bot className="size-5 text-primary" aria-hidden />
+          SocialBot
+        </span>
+        <ThemeToggle className="ml-auto size-8 text-muted-foreground" />
+      </header>
+      {menuOpen && (
+        <div
+          className="lg:hidden fixed inset-0 z-40 bg-black/50"
+          onClick={() => setMenuOpen(false)}
+          aria-hidden
+        />
+      )}
+
+      <aside
+        className={cn(
+          "fixed inset-y-0 left-0 z-50 w-[260px] shrink-0 border-r bg-card flex flex-col",
+          "transition-transform duration-200 ease-out lg:static lg:w-[230px] lg:translate-x-0",
+          menuOpen ? "translate-x-0" : "-translate-x-full"
+        )}
+      >
         <div className="flex items-center gap-2.5 px-5 py-4 border-b font-bold text-lg tracking-tight">
           <Bot className="size-5 text-primary" aria-hidden />
           SocialBot
-          <ThemeToggle className="ml-auto size-8 -mr-2 text-muted-foreground" />
+          <span className="ml-auto hidden lg:block">
+            <ThemeToggle className="size-8 -mr-2 text-muted-foreground" />
+          </span>
+          <Button
+            variant="ghost"
+            size="sm"
+            className="lg:hidden ml-auto h-9 w-9 p-0 -mr-2 text-muted-foreground"
+            aria-label="Close menu"
+            onClick={() => setMenuOpen(false)}
+          >
+            <X className="size-4" aria-hidden />
+          </Button>
         </div>
         <nav className="flex-1 p-2 space-y-0.5 overflow-y-auto">
           {NAV.map((item) => {
@@ -119,6 +173,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
                 key={item.href}
                 href={item.href}
                 aria-current={active ? "page" : undefined}
+                onClick={() => setMenuOpen(false)}
                 className={cn(
                   "flex items-center gap-2.5 px-3 py-2.5 rounded-lg text-sm transition-colors focus-visible:outline-none focus-visible:ring-1 ring-ring",
                   active
@@ -163,7 +218,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
           </Button>
         </div>
       </aside>
-      <main className="flex-1 overflow-y-auto p-8">
+      <main className="flex-1 overflow-y-auto px-4 pb-6 pt-[68px] sm:px-6 lg:p-8">
         <div className="max-w-[1200px] mx-auto">{children}</div>
       </main>
     </div>

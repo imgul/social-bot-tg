@@ -88,7 +88,7 @@ export async function chat(
   };
   if (opts.jsonMode) payload.response_format = { type: "json_object" };
   try {
-    const res = await fetch(`${cfg.baseUrl}/chat/completions`, {
+    let res = await fetch(`${cfg.baseUrl}/chat/completions`, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
@@ -97,6 +97,21 @@ export async function chat(
       body: JSON.stringify(payload),
       signal: AbortSignal.timeout(90_000),
     });
+    if (!res.ok && opts.jsonMode && payload.response_format) {
+      // some OpenAI-compatible providers (e.g. Gemini compat) reject
+      // response_format — retry once without it; parseJsonLoose handles
+      // prose-wrapped JSON
+      delete payload.response_format;
+      res = await fetch(`${cfg.baseUrl}/chat/completions`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${cfg.apiKey}`,
+        },
+        body: JSON.stringify(payload),
+        signal: AbortSignal.timeout(90_000),
+      });
+    }
     if (!res.ok) return null;
     const data = await res.json();
     return data?.choices?.[0]?.message?.content ?? null;
