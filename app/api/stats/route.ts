@@ -1,6 +1,6 @@
 import { requireAuth } from "@/lib/auth";
-import { config } from "@/lib/config";
 import { q, q1 } from "@/lib/db";
+import { llmStatus } from "@/lib/llm";
 import { getBotToken, isAccountConnected } from "@/lib/tg";
 
 export const dynamic = "force-dynamic";
@@ -61,7 +61,7 @@ export async function GET(req: Request) {
       status: p.status,
       created_at: p.created_at,
     })),
-    llm_available: config.llmAvailable,
+    llm: await llmStatus(), // { available, model, source }
     telegram_connected: !!(await getBotToken()) || (await isAccountConnected()),
   });
 }

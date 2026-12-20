@@ -323,6 +323,8 @@ export default function WorkflowPage() {
           </Card>
         ))}
       </div>
+
+      <ModelSection />
     </div>
   );
 }
@@ -357,5 +359,264 @@ function PageHeader({
         )}
       </div>
     </div>
+  );
+}
+
+
+const LLM_PRESETS: { id: string; label: string; base_url: string; model: string }[] = [
+  { id: "openai", label: "OpenAI", base_url: "https://api.openai.com/v1", model: "gpt-4o-mini" },
+  { id: "openrouter", label: "OpenRouter", base_url: "https://openrouter.ai/api/v1", model: "openai/gpt-4o-mini" },
+  { id: "groq", label: "Groq", base_url: "https://api.groq.com/openai/v1", model: "llama-3.3-70b-versatile" },
+  { id: "deepseek", label: "DeepSeek", base_url: "https://api.deepseek.com/v1", model: "deepseek-chat" },
+  { id: "ollama", label: "Ollama (local)", base_url: "http://localhost:11434/v1", model: "llama3.2" },
+  { id: "custom", label: "Custom (OpenAI-compatible)", base_url: "", model: "" },
+];
+
+function ModelSection() {
+  const [status, setStatus] = useState<{ available: boolean; model: string | null; source: string } | null>(null);
+  const [form, setForm] = useState({
+    preset: "openai",
+    base_url: "",
+    model: "",
+    api_key: "",
+    temperature: 0.4,
+    api_key_set: false,
+  });
+  const [test, setTest] = useState<{ ok: boolean; text: string } | null>(null);
+  const [busy, setBusy] = useState<"save" | "test" | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
+
+  async function load() {
+    try {
+      const s = await api<any>("/settings/llm");
+      setStatus({ available: s.available, model: s.model, source: s.source });
+      setForm((f) => ({
+        ...f,
+        base_url: s.form.base_url,
+        model: s.form.model,
+        temperature: s.form.temperature ?? 0.4,
+        api_key_set: s.form.api_key_set,
+      }));
+      setLoadError(null);
+    } catch (ex: any) {
+      if (ex instanceof UnauthorizedError) {
+        window.location.href = "/login";
+        return;
+      }
+      setLoadError(ex?.message || "Couldn't load model settings.");
+    }
+  }
+
+  useEffect(() => {
+    load();
+  }, []);
+
+  function pickPreset(id: string) {
+    const preset = LLM_PRESETS.find((x) => x.id === id);
+    if (!preset) return;
+    setForm((f) => ({
+      ...f,
+      preset: id,
+      base_url: preset.base_url || f.base_url,
+      model: preset.model || f.model,
+    }));
+  }
+
+  async function save() {
+    setBusy("save");
+    setTest(null);
+    try {
+      const s = await api<any>("/settings/llm", {
+        method: "POST",
+        body: {
+          base_url: form.base_url.trim(),
+          model: form.model.trim(),
+          api_key: form.api_key.trim(),
+          temperature: Number(form.temperature),
+        },
+      });
+      setStatus({ available: s.available, model: s.model, source: s.source });
+      setForm((f) => ({ ...f, api_key: "", api_key_set: s.form.api_key_set }));
+      toast.success("Model settings saved");
+    } catch (ex: any) {
+      toast.error(
+        ex instanceof UnauthorizedError
+          ? "Your session expired. Sign in again."
+          : `Couldn't save: ${ex.message}`
+      );
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function runTest() {
+    setBusy("test");
+    setTest(null);
+    try {
+      const r = await api<any>("/settings/llm", {
+        method: "POST",
+        body: {
+          action: "test",
+          draft: {
+            base_url: form.base_url.trim(),
+            model: form.model.trim(),
+            api_key: form.api_key.trim(),
+            temperature: Number(form.temperature),
+          },
+        },
+      });
+      setTest(
+        r.ok
+          ? { ok: true, text: `${r.model} responded in ${r.latencyMs} ms` }
+          : { ok: false, text: r.error || "Test failed" }
+      );
+    } catch (ex: any) {
+      setTest({ ok: false, text: ex?.message || "Test failed" });
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  return (
+    <Card>
+      <CardContent className="p-5 space-y-4">
+        <div>
+          <h2 className="text-base font-semibold">Model connection</h2>
+          <p className="text-sm text-muted-foreground mt-1">
+            Connect an OpenAI-compatible API for filtering, categorizing, translating, rewriting,
+            and generating. Without a key the pipeline runs in heuristic mode.
+          </p>
+        </div>
+
+        {loadError ? (
+          <ErrorState what="model settings" error={loadError} onRetry={load} />
+        ) : !status ? (
+          <FormSkeleton fields={3} />
+        ) : (
+          <div className="space-y-4">
+            <div
+              className="flex items-center gap-2 text-sm rounded-md border px-3 py-2"
+              role="status"
+              aria-live="polite"
+            >
+              <span
+                className={cn(
+                  "size-1.5 rounded-full shrink-0",
+                  status.available ? "bg-emerald-500" : "bg-amber-500"
+                )}
+                aria-hidden
+              />
+              <span>
+                {status.available ? (
+                  <>
+                    Connected — <span className="font-medium">{status.model}</span>{" "}
+                    <span className="text-muted-foreground">
+                      ({status.source === "settings" ? "saved settings" : "environment"})
+                    </span>
+                  </>
+                ) : (
+                  "Heuristic mode — no API key configured"
+                )}
+              </span>
+            </div>
+
+            <div className="grid gap-4 sm:grid-cols-2">
+              <div>
+                <Label className={SECTION_LABEL} htmlFor="llm-preset">
+                  Provider
+                </Label>
+                <select
+                  id="llm-preset"
+                  className="mt-1.5 h-9 w-full rounded-md border border-input bg-transparent px-3 text-sm focus-visible:outline-none focus-visible:ring-1 ring-ring"
+                  value={form.preset}
+                  onChange={(e) => pickPreset(e.target.value)}
+                >
+                  {LLM_PRESETS.map((p) => (
+                    <option key={p.id} value={p.id} className="bg-card">
+                      {p.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <Label className={SECTION_LABEL} htmlFor="llm-model">
+                  Model
+                </Label>
+                <Input
+                  id="llm-model"
+                  value={form.model}
+                  onChange={(e) => setForm((f) => ({ ...f, model: e.target.value }))}
+                  placeholder="gpt-4o-mini"
+                  className="mt-1.5"
+                />
+              </div>
+              <div className="sm:col-span-2">
+                <Label className={SECTION_LABEL} htmlFor="llm-base-url">
+                  Base URL
+                </Label>
+                <Input
+                  id="llm-base-url"
+                  value={form.base_url}
+                  onChange={(e) => setForm((f) => ({ ...f, base_url: e.target.value }))}
+                  placeholder="https://api.openai.com/v1"
+                  className="mt-1.5"
+                  spellCheck={false}
+                />
+                <p className="text-xs text-muted-foreground mt-1">
+                  Any OpenAI-compatible endpoint. When hosted, it must be reachable from this app
+                  (localhost only works in local dev).
+                </p>
+              </div>
+              <div>
+                <Label className={SECTION_LABEL} htmlFor="llm-key">
+                  API key
+                </Label>
+                <Input
+                  id="llm-key"
+                  type="password"
+                  autoComplete="off"
+                  value={form.api_key}
+                  onChange={(e) => setForm((f) => ({ ...f, api_key: e.target.value }))}
+                  placeholder={form.api_key_set ? "••••••••  (saved — leave blank to keep)" : "sk-…"}
+                  className="mt-1.5"
+                />
+              </div>
+              <div>
+                <Label className={SECTION_LABEL} htmlFor="llm-temp">
+                  Temperature
+                </Label>
+                <Input
+                  id="llm-temp"
+                  type="number"
+                  min={0}
+                  max={2}
+                  step={0.1}
+                  value={form.temperature}
+                  onChange={(e) => setForm((f) => ({ ...f, temperature: Number(e.target.value) }))}
+                  className="mt-1.5"
+                />
+              </div>
+            </div>
+
+            <div className="flex items-center gap-3 flex-wrap">
+              <Button onClick={save} disabled={busy !== null}>
+                {busy === "save" ? "Saving…" : "Save model settings"}
+              </Button>
+              <Button variant="outline" onClick={runTest} disabled={busy !== null}>
+                {busy === "test" ? "Testing…" : "Test connection"}
+              </Button>
+              {test && (
+                <span
+                  className={cn("text-sm", test.ok ? "text-emerald-600 dark:text-emerald-500" : "text-destructive")}
+                  role="status"
+                >
+                  {test.ok ? `✓ ${test.text}` : `✕ ${test.text}`}
+                </span>
+              )}
+            </div>
+          </div>
+        )}
+      </CardContent>
+    </Card>
   );
 }

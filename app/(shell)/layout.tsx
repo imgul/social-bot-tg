@@ -35,7 +35,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
   const router = useRouter();
   const pathname = usePathname();
   const [ready, setReady] = useState(false);
-  const [conn, setConn] = useState<{ tg: boolean; llm: boolean } | null>(null);
+  const [conn, setConn] = useState<{ tg: boolean; llm: boolean; llmModel?: string | null } | null>(null);
   const [inboxCount, setInboxCount] = useState(0);
 
   useEffect(() => {
@@ -52,7 +52,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
         try {
           const s = await api<any>("/stats");
           if (alive) {
-            setConn({ tg: s.telegram_connected, llm: s.llm_available });
+            setConn({ tg: s.telegram_connected, llm: s.llm?.available ?? false, llmModel: s.llm?.model ?? null });
             setInboxCount(s.ready || 0);
           }
         } catch {
@@ -75,7 +75,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
       try {
         const s = await api<any>("/stats");
         setInboxCount(s.ready || 0);
-        setConn({ tg: s.telegram_connected, llm: s.llm_available });
+        setConn({ tg: s.telegram_connected, llm: s.llm?.available ?? false, llmModel: s.llm?.model ?? null });
       } catch {
         /* ignore transient refresh failures */
       }
@@ -148,7 +148,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
             <StatusLine
               ok={conn?.llm}
               label="LLM"
-              onText="active"
+              onText={conn?.llmModel || "active"}
               offText="heuristic mode"
             />
           </div>
