@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { Bot } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { ThemeToggle } from "@/components/theme-toggle";
 import { api, setToken, UnauthorizedError } from "@/lib/client";
 
 export default function LoginPage() {
@@ -41,7 +42,10 @@ export default function LoginPage() {
   }
 
   return (
-    <div className="min-h-screen flex items-center justify-center bg-background [background:radial-gradient(ellipse_at_20%_10%,hsl(213_33%_16%),hsl(215_40%_9%)_60%)]">
+    <div className="login-bg relative min-h-screen flex items-center justify-center bg-background">
+      <div className="absolute top-4 right-4">
+        <ThemeToggle className="size-8 text-muted-foreground" />
+      </div>
       <div className="w-[360px] rounded-2xl border bg-card p-9 shadow-2xl text-center">
         <Bot className="size-9 mx-auto mb-2 text-primary" aria-hidden />
         <h1 className="text-2xl font-bold tracking-tight">SocialBot</h1>

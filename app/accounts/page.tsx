@@ -118,7 +118,7 @@ export default function AccountsPage() {
             <div className="flex-1 min-w-0">
               <div className="flex items-center gap-2 font-medium">
                 <span
-                  className={`size-2 rounded-full shrink-0 ${a.enabled ? "bg-emerald-400" : "bg-muted-foreground/50"}`}
+                  className={`size-2 rounded-full shrink-0 ${a.enabled ? "bg-emerald-500 dark:bg-emerald-400" : "bg-muted-foreground/50"}`}
                   aria-hidden
                 />
                 {LABELS[a.platform] || a.platform} — {a.name || "default"}
