@@ -1,0 +1,178 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>SocialBot — Admin</title>
+<link rel="stylesheet" href="/static/style.css">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🤖</text></svg>">
+</head>
+<body>
+
+<!-- ============ LOGIN ============ -->
+<div id="login-view" class="login-wrap hidden">
+  <div class="login-card">
+    <div class="login-logo">🤖</div>
+    <h1>SocialBot</h1>
+    <p class="muted">Telegram content pipeline · Admin</p>
+    <form id="login-form">
+      <input type="password" id="login-password" placeholder="Admin password" autocomplete="current-password" required>
+      <button type="submit" class="btn primary full">Sign in</button>
+      <div id="login-error" class="error-text hidden"></div>
+    </form>
+    <p class="muted small">Default password: <code>admin</code> (change via ADMIN_PASSWORD)</p>
+  </div>
+</div>
+
+<!-- ============ APP ============ -->
+<div id="app-view" class="hidden">
+  <aside class="sidebar">
+    <div class="brand"><span class="brand-icon">🤖</span><span>SocialBot</span></div>
+    <nav id="nav">
+      <a href="#dashboard" data-view="dashboard" class="active">📊 Dashboard</a>
+      <a href="#inbox" data-view="inbox">📥 Inbox <span id="badge-inbox" class="badge hidden">0</span></a>
+      <a href="#published" data-view="published">🚀 Published</a>
+      <a href="#workflow" data-view="workflow">⚙️ Workflow</a>
+      <a href="#channels" data-view="channels">📡 Channels</a>
+      <a href="#categories" data-view="categories">🏷️ Categories</a>
+      <a href="#accounts" data-view="accounts">🔗 Social Accounts</a>
+    </nav>
+    <div class="sidebar-foot">
+      <div id="conn-status" class="conn"></div>
+      <button id="logout-btn" class="btn ghost small">Log out</button>
+    </div>
+  </aside>
+
+  <main class="main">
+    <!-- ===== DASHBOARD ===== -->
+    <section id="view-dashboard" class="view">
+      <header class="view-head"><h2>Dashboard</h2></header>
+      <div class="stat-grid" id="stat-grid"></div>
+      <div class="two-col">
+        <div class="card">
+          <h3>Top categories</h3>
+          <div id="cat-bars" class="cat-bars"></div>
+        </div>
+        <div class="card">
+          <h3>Recent activity</h3>
+          <div id="recent-list" class="recent-list"></div>
+        </div>
+      </div>
+      <div class="card">
+        <h3>Try it — simulate an incoming channel post</h3>
+        <p class="muted small">Posts you send here run through the exact same pipeline as live Telegram ingestion.</p>
+        <div class="sim-form">
+          <input id="sim-channel" placeholder="Channel name" value="Code Stars">
+          <input id="sim-username" placeholder="username" value="code_stars">
+        </div>
+        <textarea id="sim-text" rows="4" placeholder="Paste a channel post text…">🚀 trending repo: fastapi-boilerplate
+A production-ready FastAPI template with auth, tests and Docker. 2.4k stars this week.
+https://github.com/example/fastapi-boilerplate</textarea>
+        <button id="sim-run" class="btn primary">▶ Run through pipeline</button>
+      </div>
+    </section>
+
+    <!-- ===== INBOX ===== -->
+    <section id="view-inbox" class="view hidden">
+      <header class="view-head">
+        <h2>Inbox</h2>
+        <div class="filters">
+          <input id="inbox-search" placeholder="Search posts…">
+          <select id="inbox-status">
+            <option value="">All statuses</option>
+            <option value="ready">Ready (needs review)</option>
+            <option value="approved">Approved</option>
+            <option value="filtered">Filtered out</option>
+            <option value="processing">Processing</option>
+            <option value="failed">Failed</option>
+          </select>
+        </div>
+      </header>
+      <div class="inbox-layout">
+        <div id="inbox-list" class="inbox-list"></div>
+        <div id="inbox-detail" class="inbox-detail">
+          <div class="empty-state">Select a post to review →</div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ===== PUBLISHED ===== -->
+    <section id="view-published" class="view hidden">
+      <header class="view-head"><h2>Published</h2></header>
+      <div id="published-list" class="inbox-list wide"></div>
+    </section>
+
+    <!-- ===== WORKFLOW ===== -->
+    <section id="view-workflow" class="view hidden">
+      <header class="view-head">
+        <h2>Workflow</h2>
+        <button id="wf-save" class="btn primary">💾 Save workflow</button>
+      </header>
+      <div class="card">
+        <h3>Global settings</h3>
+        <div class="setting-row">
+          <label><input type="checkbox" id="set-auto-approve"> Auto-approve posts that pass the filter</label>
+          <label><input type="checkbox" id="set-auto-publish"> Auto-publish approved posts (no manual send)</label>
+        </div>
+        <div class="setting-row">
+          <label>Target language for output
+            <select id="set-target-lang">
+              <option value="en">English</option><option value="fa">Persian (فارسی)</option>
+              <option value="ar">العربية</option><option value="ru">Русский</option>
+              <option value="es">Español</option><option value="de">Deutsch</option>
+              <option value="zh">中文</option><option value="hi">हिन्दी</option>
+            </select>
+          </label>
+        </div>
+      </div>
+      <div id="stage-list" class="stage-list"></div>
+    </section>
+
+    <!-- ===== CHANNELS ===== -->
+    <section id="view-channels" class="view hidden">
+      <header class="view-head">
+        <h2>Channels</h2>
+        <button id="ch-add" class="btn primary">+ Add channel</button>
+      </header>
+      <div class="card hint-card">
+        <strong>How to connect a channel:</strong> open <em>BotFather → /newbot</em>, create a bot, then add it
+        <strong>as an administrator</strong> of your Telegram channel (Telegram doesn't let bots join as plain members).
+        Every post the bot can see will flow into this pipeline automatically.
+      </div>
+      <div id="channel-list" class="table-list"></div>
+    </section>
+
+    <!-- ===== CATEGORIES ===== -->
+    <section id="view-categories" class="view hidden">
+      <header class="view-head">
+        <h2>Categories</h2>
+        <button id="cat-add" class="btn primary">+ Add category</button>
+      </header>
+      <div id="category-list" class="table-list"></div>
+    </section>
+
+    <!-- ===== SOCIAL ACCOUNTS ===== -->
+    <section id="view-accounts" class="view hidden">
+      <header class="view-head">
+        <h2>Social accounts</h2>
+        <button id="acc-add" class="btn primary">+ Connect account</button>
+      </header>
+      <div class="card hint-card">
+        Posts are published to every <strong>enabled</strong> account. Without credentials an account runs in
+        <strong>dry-run</strong> mode — it records what would have been posted without calling the network.
+      </div>
+      <div id="account-list" class="table-list"></div>
+    </section>
+  </main>
+</div>
+
+<!-- ============ MODALS ============ -->
+<div id="modal-backdrop" class="modal-backdrop hidden">
+  <div id="modal" class="modal"></div>
+</div>
+
+<div id="toast" class="toast hidden"></div>
+
+<script src="/static/app.js"></script>
+</body>
+</html>
