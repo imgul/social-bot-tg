@@ -262,3 +262,62 @@ test("resolveLlmConfig: invalid temperature falls back to default", () => {
   assert.ok(cfg);
   assert.equal(cfg!.temperature, 0.4);
 });
+
+// ---------------------------------------------------------------- automations plan
+import { channelMatches, mergePlans, selectAutomations, type Automation } from "../lib/pipeline/plan";
+
+const A = (over: Partial<Automation>): Automation => ({
+  id: 1,
+  enabled: true,
+  priority: 0,
+  channel_ids: [],
+  category_ids: [],
+  stages: ["filter"],
+  platforms: [],
+  ...over,
+});
+
+test("selectAutomations: wildcards, scopes, priority order", () => {
+  const autos = [
+    A({ id: 1, priority: 0, channel_ids: [7], category_ids: [3], stages: ["filter"] }),
+    A({ id: 2, priority: 5, channel_ids: [], category_ids: [], stages: ["rewrite"] }),
+    A({ id: 3, priority: 1, channel_ids: [7], category_ids: [], stages: ["translate"] }),
+    A({ id: 4, priority: 9, enabled: false, channel_ids: [], stages: ["generate"] }),
+  ];
+  // channel 7, category 3 → wildcard (2), exact (1), channel-only (3); disabled excluded
+  const m = selectAutomations(autos, 7, 3);
+  assert.deepEqual(m.map((a) => a.id), [2, 3, 1]); // priority 5,1,0
+  // wrong category → exact match drops, channel-only + wildcard stay
+  const m2 = selectAutomations(autos, 7, 99);
+  assert.deepEqual(m2.map((a) => a.id), [2, 3]);
+  // unknown channel → only wildcard
+  assert.deepEqual(selectAutomations(autos, 8, 3).map((a) => a.id), [2]);
+  // category unknown (null) → category-filtered automation excluded
+  assert.deepEqual(selectAutomations(autos, 7, null).map((a) => a.id), [2, 3]);
+});
+
+test("channelMatches: channel scope only, priority order", () => {
+  const autos = [
+    A({ id: 1, priority: 0, channel_ids: [7], category_ids: [3] }),
+    A({ id: 2, priority: 5, channel_ids: [] }),
+    A({ id: 3, priority: 2, channel_ids: [9] }),
+  ];
+  assert.deepEqual(channelMatches(autos, 7).map((a) => a.id), [2, 1]);
+});
+
+test("mergePlans: stage order + dedupe, platform union + wildcard, instructions", () => {
+  const matched = [
+    A({ id: 1, priority: 10, stages: ["rewrite", "generate"], platforms: ["blog"], instructions: "Be sharp." }),
+    A({ id: 2, priority: 5, stages: ["filter", "categorize", "rewrite"], platforms: ["x", "blog"] }),
+    A({ id: 3, priority: 1, stages: ["translate"], platforms: [], instructions: "Keep links." }),
+  ];
+  const m = mergePlans(matched, ["linkedin"]);
+  assert.deepEqual(m.stages, ["rewrite", "generate", "filter", "categorize", "translate"]);
+  // union of explicit platforms + defaults pulled in by the wildcard
+  assert.deepEqual(m.platforms, ["blog", "x", "linkedin"]);
+  assert.equal(m.instructions, "Be sharp.\n\nKeep links.");
+  // invalid stage/platform keys are dropped
+  const bad = mergePlans([A({ stages: ["nope", "filter"], platforms: ["tiktok", "x"] })], []);
+  assert.deepEqual(bad.stages, ["filter"]);
+  assert.deepEqual(bad.platforms, ["x"]);
+});
