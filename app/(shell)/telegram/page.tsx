@@ -26,13 +26,6 @@ import {
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
@@ -172,7 +165,7 @@ export default function TelegramPage() {
   const [loadError, setLoadError] = useState<string | null>(null);
 
   // wizard
-  const [wizOpen, setWizOpen] = useState(false);
+  const [setup, setSetup] = useState(false);
   const [wizStep, setWizStep] = useState(1);
   const [apiId, setApiId] = useState("");
   const [apiHash, setApiHash] = useState("");
@@ -265,7 +258,7 @@ export default function TelegramPage() {
   function openWizard() {
     setBanner(null);
     setWizStep(1);
-    setWizOpen(true);
+    setSetup(true);
   }
 
   function resetWizard() {
@@ -480,6 +473,282 @@ export default function TelegramPage() {
     );
   }
 
+  // ------------------------------------------------ full-page setup flow
+  if (setup) {
+    return (
+      <div className="max-w-2xl space-y-6">
+
+          <div className="space-y-4">
+            <WizardStepper current={wizStep} />
+            <h1 className="text-2xl font-bold tracking-tight">
+              {wizStep === 1 && "Set up your API credentials"}
+              {wizStep === 2 && "Enter your credentials"}
+              {wizStep === 3 && "Verify your phone number"}
+              {wizStep === 4 && "Connection result"}
+            </h1>
+            <p className="text-sm text-muted-foreground">
+              {wizStep === 1 &&
+                "One-time setup at my.telegram.org — the values below are exactly what to paste there."}
+              {wizStep === 2 && "Copy the App api_id and App api_hash shown after creating the application."}
+              {wizStep === 3 && "Telegram sends a login code to your app; enter it to authorize this server."}
+              {wizStep === 4 && "Here's how the connection went."}
+            </p>
+          </div>
+
+          <div className="space-y-4">
+            <StepBanner banner={banner} busy={busy && wizStep === 3 && codeSent && !banner} />
+
+            {/* ---- step 1: instructions + copyable app details ---- */}
+            {wizStep === 1 && (
+              <div className="space-y-3.5">
+                <ol className="space-y-2.5 text-sm">
+                  <li className="flex items-start gap-2.5">
+                    <span className="size-5 rounded-full bg-primary/15 text-primary text-[10px] font-semibold flex items-center justify-center shrink-0 mt-0.5">
+                      1
+                    </span>
+                    <div className="flex-1">
+                      Open{" "}
+                      <a
+                        href="https://my.telegram.org/apps"
+                        target="_blank"
+                        rel="noreferrer"
+                        className="underline underline-offset-2 font-medium"
+                      >
+                        my.telegram.org
+                      </a>{" "}
+                      and log in with your Telegram number, then click{" "}
+                      <span className="font-medium">API development tools</span> in the top menu.
+                      <div className="mt-2">
+                        <Button variant="outline" size="sm" asChild>
+                          <a href="https://my.telegram.org/apps" target="_blank" rel="noreferrer">
+                            <ExternalLink className="size-3.5" aria-hidden />
+                            Open my.telegram.org
+                          </a>
+                        </Button>
+                      </div>
+                    </div>
+                  </li>
+                  <li className="flex items-start gap-2.5">
+                    <span className="size-5 rounded-full bg-primary/15 text-primary text-[10px] font-semibold flex items-center justify-center shrink-0 mt-0.5">
+                      2
+                    </span>
+                    <div className="flex-1">
+                      Choose <span className="font-medium">Create application</span> and fill it in with these values
+                      (each row copies with one click):
+                    </div>
+                  </li>
+                </ol>
+
+                <div className="space-y-2 pl-8">
+                  <CopyRow label="App title" value="Social Bot TG" mono={false} />
+                  <CopyRow label="Short name (alphanumeric)" value="SocialBotTG" />
+                  <CopyRow label="URL" value={origin} />
+                  <CopyRow
+                    label="Description"
+                    value="Connects my Telegram channels to the SocialBot content pipeline for import and publishing."
+                    mono={false}
+                  />
+                  <CopyRow label="Platform" value="Web" mono={false} />
+                </div>
+
+                <p className="text-xs text-muted-foreground pl-8">
+                  After saving, Telegram shows an <span className="font-medium">App api_id</span> and{" "}
+                  <span className="font-medium">App api_hash</span> — keep them ready for the next step.
+                </p>
+              </div>
+            )}
+
+            {/* ---- step 2: credentials ---- */}
+            {wizStep === 2 && (
+              <div className="space-y-3.5">
+                <div className="space-y-1.5">
+                  <Label htmlFor="wiz-api-id">App api_id</Label>
+                  <Input
+                    id="wiz-api-id"
+                    name="api_id"
+                    inputMode="numeric"
+                    placeholder="123456"
+                    value={apiId}
+                    onChange={(e) => setApiId(e.target.value)}
+                    autoFocus
+                  />
+                </div>
+                <div className="space-y-1.5">
+                  <Label htmlFor="wiz-api-hash">App api_hash</Label>
+                  <Input
+                    id="wiz-api-hash"
+                    name="api_hash"
+                    className="font-mono"
+                    placeholder="32-character hex string"
+                    value={apiHash}
+                    onChange={(e) => setApiHash(e.target.value)}
+                  />
+                </div>
+                <p className="text-xs text-muted-foreground">
+                  Both are shown right after you create the application on my.telegram.org.
+                </p>
+              </div>
+            )}
+
+            {/* ---- step 3: phone + OTP ---- */}
+            {wizStep === 3 && (
+              <div className="space-y-3.5">
+                <div className="space-y-1.5">
+                  <Label htmlFor="wiz-phone">Phone number with country code</Label>
+                  <Input
+                    id="wiz-phone"
+                    name="phone"
+                    type="tel"
+                    placeholder="+92 300 1234567"
+                    value={phone}
+                    onChange={(e) => setPhone(e.target.value)}
+                    disabled={codeSent}
+                  />
+                </div>
+
+                {!codeSent ? (
+                  <Button onClick={sendCode} disabled={busy || !phone.trim() || !apiId.trim() || !apiHash.trim()}>
+                    {busy ? <Loader2 className="size-4 animate-spin" aria-hidden /> : <Plug className="size-4" aria-hidden />}
+                    {busy ? "Sending…" : "Send login code"}
+                  </Button>
+                ) : (
+                  <>
+                    <div className="space-y-1.5">
+                      <Label htmlFor="wiz-code">Login code</Label>
+                      <Input
+                        id="wiz-code"
+                        name="code"
+                        inputMode="numeric"
+                        placeholder="12345"
+                        value={code}
+                        onChange={(e) => setCode(e.target.value)}
+                        autoFocus
+                        className="tracking-widest"
+                      />
+                    </div>
+                    <p className="text-xs text-muted-foreground">
+                      Open Telegram — the code arrives as a message from the official Telegram account and expires in
+                      about a minute.{" "}
+                      <button
+                        type="button"
+                        className="underline underline-offset-2 hover:text-foreground"
+                        onClick={() => {
+                          setCodeSent(false);
+                          setCode("");
+                          setBanner(null);
+                        }}
+                      >
+                        Use a different number
+                      </button>
+                    </p>
+                  </>
+                )}
+              </div>
+            )}
+
+            {/* ---- step 4: result + next steps ---- */}
+            {wizStep === 4 && banner?.type === "success" && (
+              <div className="space-y-3">
+                <p className="text-sm text-muted-foreground">You&apos;re all set. Next steps:</p>
+                <ul className="space-y-2 text-sm">
+                  {[
+                    "Your channel list is loading below — hit Import history on any channel you want.",
+                    "Flip Follow on channels whose new posts should be checked automatically.",
+                    "Optionally connect a bot in the card above for instant delivery in channels you own.",
+                  ].map((t) => (
+                    <li key={t} className="flex items-start gap-2.5">
+                      <CheckCircle2
+                        className="size-4 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5"
+                        aria-hidden
+                      />
+                      <span>{t}</span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+          </div>
+
+          {/* ---- footer actions per step ---- */}
+          <div className="flex items-center justify-between gap-2 border-t pt-4">
+            <div>
+              {wizStep > 1 && wizStep < 4 && (
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => {
+                    setWizStep(wizStep - 1);
+                    if (wizStep - 1 !== 3) setBanner(null);
+                  }}
+                >
+                  <ArrowLeft className="size-3.5" aria-hidden />
+                  Back
+                </Button>
+              )}
+              {wizStep === 4 && banner?.type !== "success" && (
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => {
+                    setWizStep(1);
+                    setCodeSent(false);
+                    setCode("");
+                    setBanner(null);
+                  }}
+                >
+                  <ArrowLeft className="size-3.5" aria-hidden />
+                  Start over
+                </Button>
+              )}
+              {wizStep === 1 && (
+                <Button variant="ghost" size="sm" onClick={() => setSetup(false)}>
+                  Cancel
+                </Button>
+              )}
+            </div>
+
+            {wizStep === 1 && (
+              <Button size="sm" onClick={() => setWizStep(2)}>
+                I have my credentials
+                <ArrowRight className="size-3.5" aria-hidden />
+              </Button>
+            )}
+            {wizStep === 2 && (
+              <Button
+                size="sm"
+                disabled={!apiId.trim() || !apiHash.trim()}
+                onClick={() => {
+                  setBanner(null);
+                  setWizStep(3);
+                }}
+              >
+                Continue to verification
+                <ArrowRight className="size-3.5" aria-hidden />
+              </Button>
+            )}
+            {wizStep === 3 && codeSent && (
+              <Button size="sm" onClick={verifyCode} disabled={busy || !code.trim()}>
+                {busy ? <Loader2 className="size-4 animate-spin" aria-hidden /> : null}
+                {busy ? "Checking…" : "Verify & connect"}
+              </Button>
+            )}
+            {wizStep === 4 && banner?.type === "success" && (
+              <Button
+                size="sm"
+                onClick={() => {
+                  setSetup(false);
+                  setTimeout(scrollToChannels, 150);
+                }}
+              >
+                Go to channels
+                <ArrowRight className="size-3.5" aria-hidden />
+              </Button>
+            )}
+          </div>
+              </div>
+    );
+  }
+
   return (
     <div className="space-y-6">
       <PageHeader />
@@ -690,278 +959,6 @@ export default function TelegramPage() {
         </Card>
       )}
 
-      {/* ------------------------------------------------ connection wizard */}
-      <Dialog open={wizOpen} onOpenChange={setWizOpen}>
-        <DialogContent className="sm:max-w-xl max-h-[85vh] overflow-y-auto">
-          <DialogHeader className="space-y-3">
-            <WizardStepper current={wizStep} />
-            <DialogTitle>
-              {wizStep === 1 && "Set up your API credentials"}
-              {wizStep === 2 && "Enter your credentials"}
-              {wizStep === 3 && "Verify your phone number"}
-              {wizStep === 4 && "Connection result"}
-            </DialogTitle>
-            <DialogDescription>
-              {wizStep === 1 &&
-                "One-time setup at my.telegram.org — the values below are exactly what to paste there."}
-              {wizStep === 2 && "Copy the App api_id and App api_hash shown after creating the application."}
-              {wizStep === 3 && "Telegram sends a login code to your app; enter it to authorize this server."}
-              {wizStep === 4 && "Here's how the connection went."}
-            </DialogDescription>
-          </DialogHeader>
-
-          <div className="space-y-4">
-            <StepBanner banner={banner} busy={busy && wizStep === 3 && codeSent && !banner} />
-
-            {/* ---- step 1: instructions + copyable app details ---- */}
-            {wizStep === 1 && (
-              <div className="space-y-3.5">
-                <ol className="space-y-2.5 text-sm">
-                  <li className="flex items-start gap-2.5">
-                    <span className="size-5 rounded-full bg-primary/15 text-primary text-[10px] font-semibold flex items-center justify-center shrink-0 mt-0.5">
-                      1
-                    </span>
-                    <div className="flex-1">
-                      Open{" "}
-                      <a
-                        href="https://my.telegram.org/apps"
-                        target="_blank"
-                        rel="noreferrer"
-                        className="underline underline-offset-2 font-medium"
-                      >
-                        my.telegram.org
-                      </a>{" "}
-                      and log in with your Telegram number, then click{" "}
-                      <span className="font-medium">API development tools</span> in the top menu.
-                      <div className="mt-2">
-                        <Button variant="outline" size="sm" asChild>
-                          <a href="https://my.telegram.org/apps" target="_blank" rel="noreferrer">
-                            <ExternalLink className="size-3.5" aria-hidden />
-                            Open my.telegram.org
-                          </a>
-                        </Button>
-                      </div>
-                    </div>
-                  </li>
-                  <li className="flex items-start gap-2.5">
-                    <span className="size-5 rounded-full bg-primary/15 text-primary text-[10px] font-semibold flex items-center justify-center shrink-0 mt-0.5">
-                      2
-                    </span>
-                    <div className="flex-1">
-                      Choose <span className="font-medium">Create application</span> and fill it in with these values
-                      (each row copies with one click):
-                    </div>
-                  </li>
-                </ol>
-
-                <div className="space-y-2 pl-8">
-                  <CopyRow label="App title" value="Social Bot TG" mono={false} />
-                  <CopyRow label="Short name (alphanumeric)" value="SocialBotTG" />
-                  <CopyRow label="URL" value={origin} />
-                  <CopyRow
-                    label="Description"
-                    value="Connects my Telegram channels to the SocialBot content pipeline for import and publishing."
-                    mono={false}
-                  />
-                  <CopyRow label="Platform" value="Web" mono={false} />
-                </div>
-
-                <p className="text-xs text-muted-foreground pl-8">
-                  After saving, Telegram shows an <span className="font-medium">App api_id</span> and{" "}
-                  <span className="font-medium">App api_hash</span> — keep them ready for the next step.
-                </p>
-              </div>
-            )}
-
-            {/* ---- step 2: credentials ---- */}
-            {wizStep === 2 && (
-              <div className="space-y-3.5">
-                <div className="space-y-1.5">
-                  <Label htmlFor="wiz-api-id">App api_id</Label>
-                  <Input
-                    id="wiz-api-id"
-                    name="api_id"
-                    inputMode="numeric"
-                    placeholder="123456"
-                    value={apiId}
-                    onChange={(e) => setApiId(e.target.value)}
-                    autoFocus
-                  />
-                </div>
-                <div className="space-y-1.5">
-                  <Label htmlFor="wiz-api-hash">App api_hash</Label>
-                  <Input
-                    id="wiz-api-hash"
-                    name="api_hash"
-                    className="font-mono"
-                    placeholder="32-character hex string"
-                    value={apiHash}
-                    onChange={(e) => setApiHash(e.target.value)}
-                  />
-                </div>
-                <p className="text-xs text-muted-foreground">
-                  Both are shown right after you create the application on my.telegram.org.
-                </p>
-              </div>
-            )}
-
-            {/* ---- step 3: phone + OTP ---- */}
-            {wizStep === 3 && (
-              <div className="space-y-3.5">
-                <div className="space-y-1.5">
-                  <Label htmlFor="wiz-phone">Phone number with country code</Label>
-                  <Input
-                    id="wiz-phone"
-                    name="phone"
-                    type="tel"
-                    placeholder="+92 300 1234567"
-                    value={phone}
-                    onChange={(e) => setPhone(e.target.value)}
-                    disabled={codeSent}
-                  />
-                </div>
-
-                {!codeSent ? (
-                  <Button onClick={sendCode} disabled={busy || !phone.trim() || !apiId.trim() || !apiHash.trim()}>
-                    {busy ? <Loader2 className="size-4 animate-spin" aria-hidden /> : <Plug className="size-4" aria-hidden />}
-                    {busy ? "Sending…" : "Send login code"}
-                  </Button>
-                ) : (
-                  <>
-                    <div className="space-y-1.5">
-                      <Label htmlFor="wiz-code">Login code</Label>
-                      <Input
-                        id="wiz-code"
-                        name="code"
-                        inputMode="numeric"
-                        placeholder="12345"
-                        value={code}
-                        onChange={(e) => setCode(e.target.value)}
-                        autoFocus
-                        className="tracking-widest"
-                      />
-                    </div>
-                    <p className="text-xs text-muted-foreground">
-                      Open Telegram — the code arrives as a message from the official Telegram account and expires in
-                      about a minute.{" "}
-                      <button
-                        type="button"
-                        className="underline underline-offset-2 hover:text-foreground"
-                        onClick={() => {
-                          setCodeSent(false);
-                          setCode("");
-                          setBanner(null);
-                        }}
-                      >
-                        Use a different number
-                      </button>
-                    </p>
-                  </>
-                )}
-              </div>
-            )}
-
-            {/* ---- step 4: result + next steps ---- */}
-            {wizStep === 4 && banner?.type === "success" && (
-              <div className="space-y-3">
-                <p className="text-sm text-muted-foreground">You&apos;re all set. Next steps:</p>
-                <ul className="space-y-2 text-sm">
-                  {[
-                    "Your channel list is loading below — hit Import history on any channel you want.",
-                    "Flip Follow on channels whose new posts should be checked automatically.",
-                    "Optionally connect a bot in the card above for instant delivery in channels you own.",
-                  ].map((t) => (
-                    <li key={t} className="flex items-start gap-2.5">
-                      <CheckCircle2
-                        className="size-4 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5"
-                        aria-hidden
-                      />
-                      <span>{t}</span>
-                    </li>
-                  ))}
-                </ul>
-              </div>
-            )}
-          </div>
-
-          {/* ---- footer actions per step ---- */}
-          <div className="flex items-center justify-between gap-2 border-t pt-4">
-            <div>
-              {wizStep > 1 && wizStep < 4 && (
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  onClick={() => {
-                    setWizStep(wizStep - 1);
-                    if (wizStep - 1 !== 3) setBanner(null);
-                  }}
-                >
-                  <ArrowLeft className="size-3.5" aria-hidden />
-                  Back
-                </Button>
-              )}
-              {wizStep === 4 && banner?.type !== "success" && (
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  onClick={() => {
-                    setWizStep(1);
-                    setCodeSent(false);
-                    setCode("");
-                    setBanner(null);
-                  }}
-                >
-                  <ArrowLeft className="size-3.5" aria-hidden />
-                  Start over
-                </Button>
-              )}
-              {wizStep === 1 && (
-                <Button variant="ghost" size="sm" onClick={() => setWizOpen(false)}>
-                  Cancel
-                </Button>
-              )}
-            </div>
-
-            {wizStep === 1 && (
-              <Button size="sm" onClick={() => setWizStep(2)}>
-                I have my credentials
-                <ArrowRight className="size-3.5" aria-hidden />
-              </Button>
-            )}
-            {wizStep === 2 && (
-              <Button
-                size="sm"
-                disabled={!apiId.trim() || !apiHash.trim()}
-                onClick={() => {
-                  setBanner(null);
-                  setWizStep(3);
-                }}
-              >
-                Continue to verification
-                <ArrowRight className="size-3.5" aria-hidden />
-              </Button>
-            )}
-            {wizStep === 3 && codeSent && (
-              <Button size="sm" onClick={verifyCode} disabled={busy || !code.trim()}>
-                {busy ? <Loader2 className="size-4 animate-spin" aria-hidden /> : null}
-                {busy ? "Checking…" : "Verify & connect"}
-              </Button>
-            )}
-            {wizStep === 4 && banner?.type === "success" && (
-              <Button
-                size="sm"
-                onClick={() => {
-                  setWizOpen(false);
-                  setTimeout(scrollToChannels, 150);
-                }}
-              >
-                Go to channels
-                <ArrowRight className="size-3.5" aria-hidden />
-              </Button>
-            )}
-          </div>
-        </DialogContent>
-      </Dialog>
     </div>
   );
 }
