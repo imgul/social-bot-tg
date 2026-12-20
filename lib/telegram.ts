@@ -120,6 +120,14 @@ export async function ingestNormalizedPost(data: NormalizedPost): Promise<number
 
 /** Fire-and-forget pipeline run (safe on serverless: awaited by caller). */
 export async function processPost(postId: number): Promise<void> {
+  // Active graph workflows take precedence; otherwise the legacy plan-driven
+  // pipeline runs (routing failure → legacy, never drop the post).
+  try {
+    const { processPostViaFlows } = await import("./flow/execute");
+    if (await processPostViaFlows(postId)) return;
+  } catch (e) {
+    console.error("flow routing failed, falling back to legacy pipeline", e);
+  }
   const { runPipeline } = await import("./pipeline/runner");
   await runPipeline(postId);
 }

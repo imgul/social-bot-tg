@@ -1,6 +1,6 @@
 import { requireAuth } from "@/lib/auth";
-import { q1 } from "@/lib/db";
-import { runPipeline } from "@/lib/pipeline/runner";
+import { q, q1, nowIso } from "@/lib/db";
+import { processPost } from "@/lib/telegram";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
@@ -13,7 +13,8 @@ export async function POST(req: Request, { params }: Ctx) {
   const { id } = await params;
   const p = await q1("SELECT id FROM posts WHERE id = ?", [Number(id)]);
   if (!p) return Response.json({ detail: "not found" }, { status: 404 });
-  await runPipeline(Number(id));
+  await q("UPDATE posts SET status = 'new', error = NULL, updated_at = ? WHERE id = ? AND status NOT IN ('approved', 'published')", [nowIso(), Number(id)]);
+  await processPost(Number(id));
   const after = await q1("SELECT status FROM posts WHERE id = ?", [Number(id)]);
   return Response.json({ ok: true, status: after?.status });
 }

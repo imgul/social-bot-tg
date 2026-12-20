@@ -1,0 +1,233 @@
+/** Workflow node execution handlers — SERVER ONLY (imports db/pipeline).
+ *  Keyed by node type; `tests/flow.test.ts` asserts 1:1 with FLOW_NODES.
+ *  Handlers are pure-ish: ctx in → structured output out; persistence of
+ *  execution state belongs to the engine, post updates here mirror what
+ *  the legacy stages write so the Inbox keeps working unchanged.
+ */
+
+import { getSetting, nowIso, parseJson, q, q1 } from "../db";
+import { detectLanguage } from "../lang";
+import { runFilter } from "../pipeline/filter";
+import { runCategorize } from "../pipeline/categorize";
+import { runTranslate } from "../pipeline/translate";
+import { runRewrite } from "../pipeline/rewrite";
+import { runGenerate } from "../pipeline/generate";
+
+export type NodeHandlerResult = {
+  output?: Record<string, any>;
+  /** output port id selecting which outgoing branch continues */
+  routing?: string | null;
+  error?: string;
+  status?: "succeeded" | "failed" | "skipped";
+};
+
+export type NodeHandlerCtx = {
+  config: Record<string, any>;
+  /** inputs merged by target port id (active incoming edges only) */
+  input: Record<string, any>;
+  /** execution context: { post_id, trigger } */
+  context: Record<string, any>;
+  flow: any;
+  node: { id: string; type: string };
+};
+
+export type NodeHandler = (ctx: NodeHandlerCtx) => Promise<NodeHandlerResult>;
+
+async function loadPost(ctx: NodeHandlerCtx) {
+  const postId = Number(ctx.context?.post_id || 0);
+  if (!postId) return { postId: 0, post: null as any, channel: null as any };
+  const post = await q1("SELECT * FROM posts WHERE id = ?", [postId]);
+  const channel = post ? await q1("SELECT * FROM channels WHERE id = ?", [post.channel_id]) : null;
+  return { postId, post, channel };
+}
+
+function primaryText(input: any): string {
+  const v = input?.in ?? input;
+  return String(v?.text ?? v?.body ?? v?.translated_text ?? "").trim();
+}
+
+export const HANDLERS: Record<string, NodeHandler> = {
+  // ------------------------------------------------------------ triggers
+  manual_trigger: async (ctx) => ({ output: { ...(ctx.context?.input || ctx.context?.trigger?.input || {}), started_at: nowIso() } }),
+
+  telegram_channel_trigger: async (ctx) => {
+    const { postId, post, channel } = await loadPost(ctx);
+    if (!post) return { error: "Execution context has no post to process." };
+    const channels: number[] = Array.isArray(ctx.config.channels)
+      ? ctx.config.channels.map(Number)
+      : [];
+    if (channels.length > 0 && !channels.includes(Number(post.channel_id))) {
+      return { status: "skipped", output: {} }; // trigger scope doesn't cover this channel
+    }
+    let text = post.raw_text || post.html_text || "";
+    if (!text.trim() && post.media) {
+      const media = parseJson<any[]>(post.media, []);
+      text = media.map((m) => m?.caption || "").filter(Boolean).join(" ");
+    }
+    return {
+      output: {
+        post_id: postId,
+        message_id: post.telegram_message_id,
+        channel_id: post.channel_id,
+        channel_name: channel?.title || "",
+        channel_description: channel?.description || "",
+        text,
+        url: post.telegram_url || null,
+        date: post.created_at,
+        media: post.media ? parseJson<any[]>(post.media, []) : null,
+      },
+    };
+  },
+
+  // ------------------------------------------------------------ content
+  spam_filter: async (ctx) => {
+    const text = primaryText(ctx.input);
+    const { post } = await loadPost(ctx);
+    // channel context for the filter (same as the legacy runner)
+    let desc = "";
+    if (post) {
+      const ch = await q1("SELECT title, description FROM channels WHERE id = ?", [post.channel_id]);
+      desc = [ch?.title || "", ch?.description || ""].filter(Boolean).join(" ");
+    }
+    const verdict = await runFilter(text, desc, { prompt: ctx.config.prompt || null });
+    const { postId } = await loadPost(ctx);
+    if (postId) {
+      if (verdict.keep) {
+        await q("UPDATE posts SET filter_verdict = ?, updated_at = ? WHERE id = ?", [JSON.stringify(verdict), nowIso(), postId]);
+      } else {
+        await q("UPDATE posts SET filter_verdict = ?, status = 'filtered', updated_at = ? WHERE id = ? AND status NOT IN ('approved', 'published')", [JSON.stringify(verdict), nowIso(), postId]);
+      }
+    }
+    return {
+      routing: verdict.keep ? "accepted" : "rejected",
+      output: { ...(ctx.input.in || {}), text, filter: verdict },
+    };
+  },
+
+  categorize: async (ctx) => {
+    const text = primaryText(ctx.input);
+    const catRows = await q("SELECT name FROM categories WHERE enabled = 1 ORDER BY id");
+    const res = await runCategorize(
+      text,
+      catRows.map((r) => r.name),
+      { prompt: ctx.config.prompt || null }
+    );
+    const { postId } = await loadPost(ctx);
+    if (postId) {
+      await q(
+        "UPDATE posts SET category = ?, category_confidence = ?, tags = ?, updated_at = ? WHERE id = ?",
+        [res.category, res.confidence, JSON.stringify(res.tags), nowIso(), postId]
+      );
+    }
+    return {
+      output: {
+        ...(ctx.input.in || {}),
+        text,
+        category: res.category,
+        confidence: res.confidence,
+        tags: res.tags,
+      },
+    };
+  },
+
+  translate: async (ctx) => {
+    const { post, channel } = await loadPost(ctx);
+    const text = primaryText(ctx.input);
+    const sourceLang = detectLanguage(text);
+    const workflowSettings = await getSetting<{ target_language?: string }>("workflow_settings", {});
+    const legacyTarget =
+      channel?.default_language && channel.default_language !== "auto"
+        ? channel.default_language
+        : workflowSettings.target_language || "en";
+    const target = ctx.config.target_language || legacyTarget;
+    const res = await runTranslate(text, target, sourceLang, {
+      prompt: ctx.config.prompt || null,
+    });
+    if (post) {
+      await q(
+        "UPDATE posts SET source_language = ?, translated_text = ?, target_language = ?, updated_at = ? WHERE id = ?",
+        [sourceLang, res.text, res.target, nowIso(), post.id]
+      );
+    }
+    return {
+      output: { ...(ctx.input.in || {}), text: res.text, translated_text: res.text, target_language: res.target },
+    };
+  },
+
+  rewrite: async (ctx) => {
+    const working = primaryText(ctx.input);
+    const res = await runRewrite(working, { prompt: ctx.config.prompt || null });
+    const { postId } = await loadPost(ctx);
+    if (postId) {
+      await q(
+        "UPDATE posts SET title = ?, summary = ?, rewritten_text = ?, updated_at = ? WHERE id = ?",
+        [res.title, res.summary, res.body, nowIso(), postId]
+      );
+    }
+    return {
+      output: {
+        ...(ctx.input.in || {}),
+        text: res.body,
+        title: res.title,
+        summary: res.summary,
+        body: res.body,
+      },
+    };
+  },
+
+  generate_content: async (ctx) => {
+    const incoming = ctx.input.in || {};
+    const body = String(incoming.body || incoming.text || "");
+    const title = incoming.title || body.split("\n")[0].slice(0, 100);
+    const summary = incoming.summary || body.slice(0, 300);
+    const platforms = Array.isArray(ctx.config.platforms) && ctx.config.platforms.length
+      ? ctx.config.platforms
+      : ["blog", "x"];
+    const { post } = await loadPost(ctx);
+    const generated = await runGenerate(title, summary, body, {
+      tags: parseJson<string[]>(post?.tags, []),
+      url: post?.telegram_url || incoming.url || null,
+      platforms,
+      prompt: ctx.config.prompt || null,
+    });
+    if (post) {
+      await q("UPDATE posts SET generated = ?, updated_at = ? WHERE id = ?", [
+        JSON.stringify(generated), nowIso(), post.id,
+      ]);
+    }
+    return { output: { ...incoming, generated } };
+  },
+
+  // ------------------------------------------------------------ review
+  review_queue: async (ctx) => {
+    const incoming = ctx.input.in || {};
+    const postId = Number(incoming.post_id || ctx.context?.post_id || 0);
+    if (!postId) return { error: "Review Queue needs a post — no post_id in context." };
+    const post = await q1("SELECT id, status FROM posts WHERE id = ?", [postId]);
+    if (!post) return { error: `Post ${postId} not found.` };
+    // idempotent + never downgrade an approved/published post back to review
+    if (!["approved", "published"].includes(String(post.status))) {
+      await q(
+        `UPDATE posts SET status = 'ready',
+           title = COALESCE(?, title),
+           summary = COALESCE(?, summary),
+           rewritten_text = COALESCE(?, rewritten_text),
+           category = COALESCE(?, category),
+           updated_at = ?
+         WHERE id = ? AND status NOT IN ('approved', 'published')`,
+        [
+          incoming.title || null,
+          incoming.summary || null,
+          incoming.body || null,
+          incoming.category || null,
+          nowIso(),
+          postId,
+        ]
+      );
+    }
+    return { output: { ...incoming, post_id: postId, queued: true } };
+  },
+
+  // ------------------------------------------------------------ outputs
+  final_output: async (ctx) => ({ output: ctx.input.in || {} }),
+};
