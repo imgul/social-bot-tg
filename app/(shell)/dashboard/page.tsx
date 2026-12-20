@@ -172,10 +172,10 @@ export default function DashboardPage() {
         </CardHeader>
         <CardContent className="space-y-3">
           <div className="flex gap-2.5">
-            <Input value={simChannel} onChange={(e) => setSimChannel(e.target.value)} placeholder="Channel name" aria-label="Channel name" />
-            <Input value={simUser} onChange={(e) => setSimUser(e.target.value)} placeholder="Username" aria-label="Channel username" />
+            <Input name="sim_channel" value={simChannel} onChange={(e) => setSimChannel(e.target.value)} placeholder="Channel name" aria-label="Channel name" />
+            <Input name="sim_username" value={simUser} onChange={(e) => setSimUser(e.target.value)} placeholder="Username" aria-label="Channel username" />
           </div>
-          <Textarea rows={4} value={simText} onChange={(e) => setSimText(e.target.value)} aria-label="Post text" />
+          <Textarea name="sim_text" rows={4} value={simText} onChange={(e) => setSimText(e.target.value)} aria-label="Post text" />
           <Button onClick={simulate} disabled={busy}>
             {busy ? "Running…" : "Run through pipeline"}
           </Button>

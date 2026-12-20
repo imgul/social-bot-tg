@@ -198,8 +198,10 @@ function AccountDialog({
         </DialogHeader>
         <div className="space-y-3.5">
           <div>
-            <Label>Platform</Label>
+            <Label htmlFor="acc-platform">Platform</Label>
             <select
+              id="acc-platform"
+              name="platform"
               className="mt-1.5 w-full h-9 rounded-md border border-input bg-background px-3 text-sm disabled:opacity-60 focus-visible:outline-none focus-visible:ring-1 ring-ring"
               value={platform}
               disabled={!!account}
@@ -214,8 +216,10 @@ function AccountDialog({
             </select>
           </div>
           <div>
-            <Label>Label</Label>
+            <Label htmlFor="acc-label">Label</Label>
             <Input
+              id="acc-label"
+              name="label"
               value={name}
               onChange={(e) => setName(e.target.value)}
               placeholder="My brand account"
@@ -223,8 +227,10 @@ function AccountDialog({
             />
           </div>
           <div>
-            <Label>Config (JSON) — keys: {HINTS[account?.platform || platform]}</Label>
+            <Label htmlFor="acc-config">Config (JSON) — keys: {HINTS[account?.platform || platform]}</Label>
             <Textarea
+              id="acc-config"
+              name="config"
               rows={6}
               className="mt-1.5 font-mono text-xs"
               value={config}

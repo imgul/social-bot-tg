@@ -52,6 +52,9 @@ export default function LoginPage() {
         <p className="text-sm text-muted-foreground mb-5">Telegram content pipeline · Admin</p>
         <form onSubmit={submit} className="space-y-3">
           <Input
+            id="password"
+            name="password"
+            aria-label="Admin password"
             type="password"
             placeholder="Admin password"
             value={password}

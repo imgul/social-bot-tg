@@ -102,7 +102,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
 
   return (
     <div className="flex h-screen overflow-hidden">
-      <aside className="w-[230px] shrink-0 border-r bg-background flex flex-col">
+      <aside className="w-[230px] shrink-0 border-r bg-card flex flex-col">
         <div className="flex items-center gap-2.5 px-5 py-4 border-b font-bold text-lg tracking-tight">
           <Bot className="size-5 text-primary" aria-hidden />
           SocialBot
