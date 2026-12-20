@@ -4,8 +4,8 @@
  *    -d "secret_token=<TELEGRAM_WEBHOOK_SECRET>"
  */
 
-import { config } from "@/lib/config";
 import { extractPost, ingestNormalizedPost, processPost } from "@/lib/telegram";
+import { getBotToken } from "@/lib/tg";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
@@ -17,7 +17,8 @@ export async function POST(req: Request) {
     const got = req.headers.get("x-telegram-bot-api-secret-token");
     if (got !== secret) return new Response("forbidden", { status: 403 });
   }
-  if (!config.telegramBotToken) return new Response("ok", { status: 200 }); // not configured
+  const botToken = await getBotToken();
+  if (!botToken) return new Response("ok", { status: 200 }); // not configured
 
   const update = await req.json().catch(() => null);
   const parsed = update ? extractPost(update) : null;

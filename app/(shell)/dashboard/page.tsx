@@ -2,11 +2,8 @@
 
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
-import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { Textarea } from "@/components/ui/textarea";
-import { Input } from "@/components/ui/input";
 import { StatusBadge } from "@/components/status-badge";
 import { ErrorState, StatsSkeleton } from "@/components/async-state";
 import { api, timeAgo, UnauthorizedError } from "@/lib/client";
@@ -29,12 +26,6 @@ export default function DashboardPage() {
   const router = useRouter();
   const [stats, setStats] = useState<Stats | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
-  const [simChannel, setSimChannel] = useState("Code Stars");
-  const [simUser, setSimUser] = useState("code_stars");
-  const [simText, setSimText] = useState(
-    "🚀 trending repo: fastapi-boilerplate\nA production-ready FastAPI template with auth, tests and Docker. 2.4k stars this week.\nhttps://github.com/example/fastapi-boilerplate"
-  );
-  const [busy, setBusy] = useState(false);
 
   async function load() {
     try {
@@ -56,22 +47,6 @@ export default function DashboardPage() {
     const t = setInterval(load, 20000);
     return () => clearInterval(t);
   }, []);
-
-  async function simulate() {
-    setBusy(true);
-    try {
-      const r = await api<{ id: number }>("/simulate", {
-        method: "POST",
-        body: { channel: simChannel, username: simUser, text: simText, description: "" },
-      });
-      toast.success(`Post #${r.id} processed — open it in the inbox to review`);
-      setTimeout(() => router.push(`/inbox?post=${r.id}`), 600);
-    } catch (ex: any) {
-      toast.error(ex instanceof UnauthorizedError ? "Your session expired. Sign in again." : `Couldn't run the simulation: ${ex.message}`);
-    } finally {
-      setBusy(false);
-    }
-  }
 
   if (!stats) {
     return (
@@ -145,9 +120,19 @@ export default function DashboardPage() {
           </CardHeader>
           <CardContent className="space-y-2">
             {stats.recent.length === 0 && (
-              <p className="text-sm text-muted-foreground">
-                Nothing here yet — simulate a post below to see the pipeline work.
-              </p>
+              <div className="text-center py-4">
+                <p className="text-sm text-muted-foreground">
+                  Nothing here yet — connect Telegram to start the pipeline.
+                </p>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  className="mt-3"
+                  onClick={() => router.push("/telegram")}
+                >
+                  Connect Telegram
+                </Button>
+              </div>
             )}
             {stats.recent.map((p) => (
               <button
@@ -163,24 +148,6 @@ export default function DashboardPage() {
         </Card>
       </div>
 
-      <Card>
-        <CardHeader className="pb-3">
-          <CardTitle>Simulate an incoming channel post</CardTitle>
-          <p className="text-sm text-muted-foreground">
-            Posts you send here run through the exact same pipeline as live Telegram ingestion.
-          </p>
-        </CardHeader>
-        <CardContent className="space-y-3">
-          <div className="flex gap-2.5">
-            <Input name="sim_channel" value={simChannel} onChange={(e) => setSimChannel(e.target.value)} placeholder="Channel name" aria-label="Channel name" />
-            <Input name="sim_username" value={simUser} onChange={(e) => setSimUser(e.target.value)} placeholder="Username" aria-label="Channel username" />
-          </div>
-          <Textarea name="sim_text" rows={4} value={simText} onChange={(e) => setSimText(e.target.value)} aria-label="Post text" />
-          <Button onClick={simulate} disabled={busy}>
-            {busy ? "Running…" : "Run through pipeline"}
-          </Button>
-        </CardContent>
-      </Card>
     </div>
   );
 }

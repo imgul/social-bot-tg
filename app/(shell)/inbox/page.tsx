@@ -211,6 +211,7 @@ function Inbox() {
             </SelectTrigger>
             <SelectContent>
               <SelectItem value="all">All statuses</SelectItem>
+              <SelectItem value="new">New (not processed)</SelectItem>
               <SelectItem value="ready">Ready (needs review)</SelectItem>
               <SelectItem value="approved">Approved</SelectItem>
               <SelectItem value="filtered">Filtered out</SelectItem>
@@ -235,7 +236,7 @@ function Inbox() {
               <p className="mt-1 text-xs text-muted-foreground">
                 {filtered
                   ? "Try a different search or status — or clear the filters to see everything."
-                  : "Simulate a channel post from the dashboard, or connect a Telegram channel to start the pipeline."}
+                  : "Connect Telegram on the Telegram page to import or receive posts."}
               </p>
               {filtered && (
                 <Button

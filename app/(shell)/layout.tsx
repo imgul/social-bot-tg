@@ -9,6 +9,7 @@ import {
   LayoutDashboard,
   Link2,
   LogOut,
+  MessageCircle,
   Radio,
   Send,
   Tags,
@@ -22,6 +23,7 @@ import { cn } from "@/lib/utils";
 const NAV = [
   { href: "/dashboard", label: "Dashboard", icon: LayoutDashboard },
   { href: "/inbox", label: "Inbox", icon: InboxIcon },
+  { href: "/telegram", label: "Telegram", icon: MessageCircle },
   { href: "/published", label: "Published", icon: Send },
   { href: "/workflow", label: "Workflow", icon: WorkflowIcon },
   { href: "/channels", label: "Channels", icon: Radio },
@@ -141,7 +143,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
               ok={conn?.tg}
               label="Telegram"
               onText="connected"
-              offText="demo mode"
+              offText="not connected"
             />
             <StatusLine
               ok={conn?.llm}

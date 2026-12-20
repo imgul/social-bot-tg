@@ -7,13 +7,7 @@ export const config = {
   llmBaseUrl: (process.env.LLM_BASE_URL || "https://api.openai.com/v1").replace(/\/$/, ""),
   llmApiKey: (process.env.LLM_API_KEY || "").trim(),
   llmModel: (process.env.LLM_MODEL || "gpt-4o-mini").trim(),
-  demoMode: process.env.DEMO_MODE || "auto", // auto | on | off
   get llmAvailable() {
     return !!this.llmApiKey;
-  },
-  get demoEnabled() {
-    if (this.demoMode === "on") return true;
-    if (this.demoMode === "off") return false;
-    return !this.telegramBotToken;
   },
 };

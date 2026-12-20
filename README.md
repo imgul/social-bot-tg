@@ -24,7 +24,7 @@ npm run dev        # http://localhost:3000
 
 Log in with the admin password (`admin` by default — set `ADMIN_PASSWORD` in `.env`).
 
-With no configuration you get **demo mode**: 9 sample posts (modeled on real channels — Code Stars, Core Ai News, Startup360 in Persian, Chinese AI news, Kaggle, plus spam samples that get filtered) are seeded and run through the pipeline.
+A fresh install starts **empty** — open **Telegram → Connect** to link your account (API id/hash + login code from Telegram) and import history from any channel you're in, follow channels for automatic new-post checks, and optionally connect a bot for instant webhook delivery from channels where it's admin.
 
 ```bash
 npm test           # node:test suite (language detection, stages, DB)
@@ -46,7 +46,7 @@ npm run build      # production build
    ```
 4. Every new channel post flows through the pipeline automatically; channels self-register on first sight.
 
-Posts can also be simulated from **Dashboard → "Run through pipeline"** without Telegram.
+New posts are picked up three ways: instantly via the bot webhook, automatically for followed channels (every minute while the Telegram page is open, daily otherwise), or manually with **Check for new posts**.
 
 ## Enabling real AI (LLM)
 
@@ -84,7 +84,7 @@ Connect accounts under **Admin → Social Accounts**. Each account takes a JSON 
 
 | Section | What you can do |
 |---|---|
-| 📊 Dashboard | Stats, category distribution, recent activity, simulate a post |
+| 📊 Dashboard | Stats, category distribution, recent activity |
 | 📥 Inbox | Review queue: original / filter verdict / translation / rewrite / all generated posts with one-click copy, Approve · Reject · Re-run · Publish, delivery log |
 | 🚀 Published | Everything that's been pushed out |
 | ⚙️ Workflow | Toggle stages, edit every LLM prompt, pick target language, enable auto-approve/auto-publish, choose output platforms |
@@ -99,7 +99,7 @@ Auth uses stateless HMAC session tokens sent as an `Authorization: Bearer` heade
 ```
 Telegram channels ──(bot admin → webhook)──▶ /api/telegram/webhook
         │                                           │
-Dashboard "simulate" ─────────────────────▶ lib/pipeline/runner
+Telegram import/sync ─────────────────────▶ lib/pipeline/runner
                                                    │
         ┌─────────────┬──────────────┬─────────────┼─────────────┬──────────────┐
         ▼             ▼              ▼             ▼             ▼              ▼
@@ -125,8 +125,8 @@ app/
 └── api/
     ├── login/logout/me/health
     ├── stats posts[...actions] workflow
-    ├── channels categories social-accounts simulate
-    └── telegram/webhook                  # Telegram ingress
+    ├── channels categories social-accounts posts/run
+    └── telegram/{connect,channels,import,sync,webhook}  # account link + ingress
 lib/
 ├── db.ts / seed-data.ts                  # dual-dialect data layer (SQLite/Postgres)
 ├── auth.ts / config.ts / client.ts       # sessions, env, browser API helper
@@ -138,4 +138,4 @@ tests/                                    # node:test suite
 
 ## Configuration reference
 
-See [`.env.example`](.env.example): `ADMIN_PASSWORD`, `SECRET_KEY`, `DATABASE_URL`, `TELEGRAM_BOT_TOKEN`, `TELEGRAM_WEBHOOK_SECRET`, `LLM_BASE_URL` / `LLM_API_KEY` / `LLM_MODEL`, `DEMO_MODE` (`auto`/`on`/`off`), `DATA_DIR`.
+See [`.env.example`](.env.example): `ADMIN_PASSWORD`, `SECRET_KEY`, `DATABASE_URL`, `TELEGRAM_BOT_TOKEN` (optional — a bot token can also be set from the Telegram page), `TELEGRAM_WEBHOOK_SECRET`, `CRON_SECRET`, `LLM_BASE_URL` / `LLM_API_KEY` / `LLM_MODEL`, `DATA_DIR`.
