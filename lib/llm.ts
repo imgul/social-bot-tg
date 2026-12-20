@@ -157,13 +157,22 @@ export async function testLlm(draft?: Partial<LlmCfg>): Promise<{
     });
     const latencyMs = Date.now() - started;
     const data = await res.json().catch(() => null);
-    if (!res.ok || !data?.ok) {
+    if (!res.ok) {
+      // OpenAI-style errors: { error: { message } }
       return {
         ok: false,
         error:
           data?.error?.message ||
           data?.description ||
           `HTTP ${res.status} from ${base.baseUrl}`,
+      };
+    }
+    // OpenAI-compatible success dialect has NO `ok` field — a usable reply
+    // has choices (and usually a model); anything else is a bad response
+    if (!data || (!data.choices && !data.model)) {
+      return {
+        ok: false,
+        error: data?.error?.message || "The API returned an unexpected response.",
       };
     }
     return { ok: true, model: data.model || base.model, latencyMs };
