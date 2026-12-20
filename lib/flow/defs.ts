@@ -41,7 +41,8 @@ export type FieldDef = {
     | "categories"
     | "platforms"
     | "languages"
-    | "prompt";
+    | "prompt"
+    | "json";
   default: any;
   required?: boolean;
   placeholder?: string;
@@ -194,6 +195,103 @@ export const FLOW_NODES: FlowNodeDefinition[] = [
       promptField(),
     ],
     defaultConfig: { platforms: ["blog", "x"], prompt: "" },
+  },
+  {
+    type: "telegram_notification",
+    label: "Telegram Notification",
+    category: "telegram",
+    group: "telegram",
+    description: "Send a message using SocialBot's configured Telegram bot; the bot token is never stored in the workflow.",
+    icon: "Send",
+    inputs: [{ id: "in", label: "Message data", data: "any" }],
+    outputs: [{ id: "out", label: "Delivery result", data: "any" }],
+    fields: [
+      { key: "chat_id", label: "Recipient chat ID", type: "text", default: "", required: true, placeholder: "Telegram user, group, or channel ID", help: "The configured bot must be able to message this recipient." },
+      { key: "message_template", label: "Message", type: "textarea", default: "{{text}}", required: true, placeholder: "{{title}}\\n{{summary}}" },
+    ],
+    defaultConfig: { chat_id: "", message_template: "{{text}}" },
+  },
+  {
+    type: "if_else",
+    label: "If / Else",
+    category: "logic",
+    group: "logic",
+    description: "Route to true or false using a safe field path and a structured comparison. Never evaluates JavaScript.",
+    icon: "GitBranch",
+    inputs: [{ id: "in", label: "Data", data: "any" }],
+    outputs: [
+      { id: "true", label: "True", data: "any" },
+      { id: "false", label: "False", data: "any" },
+    ],
+    fields: [
+      { key: "field_path", label: "Input field path", type: "text", default: "category", required: true, placeholder: "category or filter.keep", help: "Paths are read from the incoming object; prototype and constructor paths are blocked." },
+      { key: "operator", label: "Operator", type: "select", default: "equals", options: [
+        { value: "equals", label: "Equals" }, { value: "not_equals", label: "Does not equal" },
+        { value: "contains", label: "Contains text" }, { value: "not_contains", label: "Does not contain text" },
+        { value: "starts_with", label: "Starts with" }, { value: "ends_with", label: "Ends with" },
+        { value: "greater_than", label: "Greater than" }, { value: "greater_or_equal", label: "Greater than or equal" },
+        { value: "less_than", label: "Less than" }, { value: "less_or_equal", label: "Less than or equal" },
+        { value: "is_true", label: "Is true" }, { value: "is_false", label: "Is false" }, { value: "is_empty", label: "Is empty" }, { value: "is_not_empty", label: "Is not empty" },
+      ] },
+      { key: "compare_value", label: "Compare value", type: "text", default: "", placeholder: "e.g. Technology" },
+    ],
+    defaultConfig: { field_path: "category", operator: "equals", compare_value: "" },
+  },
+  {
+    type: "prompt_template",
+    label: "Prompt Template",
+    category: "data",
+    group: "data",
+    description: "Build text from upstream fields using safe {{path}} interpolation. Missing variables fail visibly.",
+    icon: "Braces",
+    inputs: [{ id: "in", label: "Variables", data: "any" }],
+    outputs: [{ id: "out", label: "Rendered text", data: "content" }],
+    fields: [{ key: "template", label: "Template", type: "textarea", default: "", required: true, placeholder: "Title: {{title}}\n\n{{text}}", help: "Use dot-separated paths from the incoming data object." }],
+    defaultConfig: { template: "" },
+  },
+  {
+    type: "set_variables",
+    label: "Set Variables",
+    category: "data",
+    group: "data",
+    description: "Add or replace fields for downstream nodes using a JSON object and safe variable interpolation.",
+    icon: "TableProperties",
+    inputs: [{ id: "in", label: "Data", data: "any" }],
+    outputs: [{ id: "out", label: "Updated data", data: "any" }],
+    fields: [{ key: "values_json", label: "Fields (JSON object)", type: "json", default: "{}", required: true, placeholder: "{\"source\": \"{{channel_name}}\"}", help: "Values may be strings, numbers, booleans, arrays, or objects. String values support {{path}}." }],
+    defaultConfig: { values_json: "{}" },
+  },
+  {
+    type: "content_summarizer",
+    label: "Content Summarizer",
+    category: "ai",
+    group: "ai",
+    description: "Create a concise summary using the configured LLM. Fails explicitly if the provider is unavailable.",
+    icon: "AlignLeft",
+    inputs: [{ id: "in", label: "Content", data: "any" }],
+    outputs: [{ id: "out", label: "Summary", data: "content" }],
+    fields: [
+      { key: "max_length", label: "Approx. max words", type: "number", default: 80, help: "1–500 words." },
+      { key: "prompt", label: "Additional instructions", type: "textarea", default: "", placeholder: "Optional style, audience, or emphasis" },
+    ],
+    defaultConfig: { max_length: 80, prompt: "" },
+  },
+  {
+    type: "google_sheets",
+    label: "Google Sheets",
+    category: "integration",
+    group: "integrations",
+    description: "Read a range or append rows using a server-configured Google service account; no credentials are stored in the workflow.",
+    icon: "Table2",
+    inputs: [{ id: "in", label: "Data", data: "any" }],
+    outputs: [{ id: "out", label: "Sheet result", data: "any" }],
+    fields: [
+      { key: "operation", label: "Operation", type: "select", default: "append", options: [{ value: "append", label: "Append rows" }, { value: "read", label: "Read range" }] },
+      { key: "spreadsheet_id", label: "Spreadsheet ID", type: "text", default: "", required: true, placeholder: "ID from the spreadsheet URL", help: "Server setup: set GOOGLE_SERVICE_ACCOUNT_JSON, then share this spreadsheet with the service account's client_email." },
+      { key: "range", label: "A1 range", type: "text", default: "Sheet1!A:Z", required: true, placeholder: "Posts!A1:D" },
+      { key: "values_json", label: "Rows to append (JSON)", type: "json", default: "[[\"{{title}}\",\"{{summary}}\",\"{{text}}\"]]", placeholder: "[[\"{{title}}\",\"{{text}}\"]]", help: "Append mode only. Uses upstream fields; max 1,000 rows / 10,000 cells." },
+    ],
+    defaultConfig: { operation: "append", spreadsheet_id: "", range: "Sheet1!A:Z", values_json: "[[\"{{title}}\",\"{{summary}}\",\"{{text}}\"]]" },
   },
   // ---------------------------------------------------------- review
   {

@@ -24,9 +24,9 @@ import {
   type ReactFlowInstance,
 } from "@xyflow/react";
 import {
-  Activity, ArrowLeft, ArrowRight, Check, ChevronDown, CircleAlert, CircleCheck,
-  Clock3, Copy, FileCheck2, GripVertical, Inbox, Languages, Loader2, MessageSquare,
-  MoreHorizontal, PenLine, Play, Plus, Redo2, Save, Search, ShieldCheck, Sparkles, Tags,
+  Activity, AlignLeft, ArrowLeft, ArrowRight, Braces, Check, ChevronDown, CircleAlert, CircleCheck,
+  Clock3, Copy, FileCheck2, GitBranch, GripVertical, Inbox, Languages, Loader2, MessageSquare,
+  MoreHorizontal, PenLine, Play, Plus, Redo2, Save, Search, Send, ShieldCheck, Sparkles, Table2, TableProperties, Tags,
   Trash2, Undo2, Workflow, X, Zap, ZoomIn,
 } from "lucide-react";
 import { toast } from "sonner";
@@ -41,7 +41,7 @@ import { cn } from "@/lib/utils";
 
 const ICONS: Record<string, any> = {
   Play, MessageSquare, ShieldCheck, Tags, Languages, PenLine: Sparkles,
-  Sparkles, Inbox, FileCheck2,
+  Sparkles, Inbox, FileCheck2, GitBranch, Braces, Table2, TableProperties, AlignLeft, Send,
 };
 
 type CanvasNodeData = { type: string; config: Record<string, any>; executionStatus?: string; label?: string };
@@ -90,7 +90,7 @@ const nodeTypes = { studio: StudioNode };
 function FieldEditor({ field, value, onChange, channels, categories }: {
   field: FieldDef; value: any; onChange: (v: any) => void; channels: any[]; categories: any[];
 }) {
-  if (field.type === "textarea" || field.type === "prompt") {
+  if (field.type === "textarea" || field.type === "prompt" || field.type === "json") {
     return <Textarea value={value ?? ""} rows={field.type === "prompt" ? 7 : 3} placeholder={field.placeholder} onChange={(e) => onChange(e.target.value)} className="resize-y" />;
   }
   if (field.type === "toggle") return <Switch checked={Boolean(value)} onCheckedChange={onChange} />;

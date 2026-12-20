@@ -61,6 +61,26 @@ export const FLOW_TEMPLATES: FlowTemplate[] = [
     },
   },
   {
+    id: "telegram-sheets-archive",
+    name: "Telegram → Google Sheets Archive",
+    description: "Filter and categorize Telegram posts, then append selected fields to a spreadsheet.",
+    definition: {
+      nodes: [
+        node("telegram", "telegram_channel_trigger", 0, 140),
+        node("filter", "spam_filter", 250, 140),
+        node("categorize", "categorize", 500, 140),
+        node("sheets", "google_sheets", 750, 140, {
+          operation: "append",
+          spreadsheet_id: "",
+          range: "Posts!A:C",
+          values_json: "[[\\\"{{channel_name}}\\\",\\\"{{text}}\\\",\\\"{{category}}\\\"]]",
+        }),
+      ],
+      edges: [edge("telegram", "filter"), edge("filter", "categorize", "accepted"), edge("categorize", "sheets")],
+      viewport: { x: 0, y: 0, zoom: 0.8 },
+    },
+  },
+  {
     id: "manual-test",
     name: "Manual Processing Test",
     description: "Try the graph against an existing post without waiting for a Telegram event.",
