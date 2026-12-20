@@ -342,7 +342,7 @@ export async function setSetting(key: string, value: any): Promise<void> {
 
 // ---------------------------------------------------------------- seeding
 
-import { SEED_CATEGORIES, SEED_DEMO_POSTS, SEED_SETTINGS, SEED_STAGES } from "./seed-data";
+import { SEED_CATEGORIES, SEED_SETTINGS, SEED_STAGES } from "./seed-data";
 
 async function seedIfEmpty(): Promise<void> {
   const wf = await q1("SELECT id FROM workflows WHERE key = ?", ["default"]);
@@ -374,44 +374,5 @@ async function seedIfEmpty(): Promise<void> {
     const exists = await q1("SELECT key FROM settings WHERE key = ?", [k]);
     if (!exists) await setSetting(k, v);
   }
-
-  const postCount = await q1("SELECT COUNT(*) AS c FROM posts");
-  if (Number(postCount?.c) === 0) {
-    await seedDemoPosts();
-  }
 }
 
-async function seedDemoPosts(): Promise<void> {
-  for (const p of SEED_DEMO_POSTS) {
-    const existing = await q1("SELECT id FROM channels WHERE username = ?", [p.username]);
-    let channelId: number;
-    if (existing) {
-      channelId = existing.id;
-    } else {
-      const chatId = `-100${Math.abs(hashStr(p.username)) % 10 ** 12}`;
-      const ins = await q(
-        "INSERT INTO channels (chat_id, username, title, description, default_language) VALUES (?, ?, ?, ?, 'auto') RETURNING id",
-        [chatId, p.username, p.channel, p.description ?? null]
-      );
-      channelId = ins[0].id;
-    }
-    const dup = await q1("SELECT id FROM posts WHERE channel_id = ? AND telegram_message_id = ?", [
-      channelId, p.messageId,
-    ]);
-    if (dup) continue;
-    await exec(
-      `INSERT INTO posts (channel_id, telegram_message_id, telegram_url, raw_text, status, filter_verdict, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-      [
-        channelId, p.messageId, p.url ?? null, p.text, p.status,
-        p.verdict ? JSON.stringify(p.verdict) : null, nowIso(), nowIso(),
-      ]
-    );
-  }
-}
-
-function hashStr(s: string): number {
-  let h = 0;
-  for (let i = 0; i < s.length; i++) h = (Math.imul(31, h) + s.charCodeAt(i)) | 0;
-  return h;
-}

@@ -8,7 +8,6 @@ import os from "os";
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "socialbot-test-"));
 process.env.DATA_DIR = tmp;
 delete process.env.DATABASE_URL;
-process.env.DEMO_MODE = "on";
 
 import { ensureSchema, q, q1, parseJson, getSetting, setSetting } from "../lib/db";
 
@@ -27,16 +26,23 @@ test("schema seeds workflow + stages", async () => {
   );
 });
 
-test("schema seeds categories and demo posts", async () => {
+test("schema seeds categories, no demo posts", async () => {
   const cats = await q("SELECT * FROM categories");
   assert.ok(cats.length >= 6);
   const posts = await q("SELECT * FROM posts");
-  assert.ok(posts.length >= 8);
-  const filtered = await q("SELECT * FROM posts WHERE status = 'filtered'");
-  assert.ok(filtered.length >= 2, "spam demo posts should be pre-filtered");
+  assert.equal(posts.length, 0, "a fresh database must start empty — no demo posts");
 });
 
 test("json columns round-trip", async () => {
+  const ch = await q("INSERT INTO channels (chat_id, title) VALUES (?, ?) RETURNING id", [
+    "-100json",
+    "JSON channel",
+  ]);
+  await q(
+    `INSERT INTO posts (channel_id, telegram_message_id, raw_text, filter_verdict, status, created_at, updated_at)
+     VALUES (?, 1, 'spam', ?, 'filtered', datetime('now'), datetime('now'))`,
+    [ch[0].id, JSON.stringify({ keep: false, score: 0.1 })]
+  );
   const p = await q1("SELECT * FROM posts WHERE filter_verdict IS NOT NULL LIMIT 1");
   assert.ok(p);
   const v = parseJson<Record<string, any>>(p!.filter_verdict, {});

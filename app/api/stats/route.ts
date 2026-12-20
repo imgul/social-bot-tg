@@ -1,6 +1,7 @@
 import { requireAuth } from "@/lib/auth";
 import { config } from "@/lib/config";
 import { q, q1 } from "@/lib/db";
+import { getBotToken, isAccountConnected } from "@/lib/tg";
 
 export const dynamic = "force-dynamic";
 
@@ -61,6 +62,6 @@ export async function GET(req: Request) {
       created_at: p.created_at,
     })),
     llm_available: config.llmAvailable,
-    telegram_connected: !!config.telegramBotToken,
+    telegram_connected: !!(await getBotToken()) || (await isAccountConnected()),
   });
 }
