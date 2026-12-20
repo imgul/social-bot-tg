@@ -15,6 +15,7 @@ import {
   Workflow as WorkflowIcon,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { ThemeToggle } from "@/components/theme-toggle";
 import { api, getToken, setToken, UnauthorizedError } from "@/lib/client";
 import { cn } from "@/lib/utils";
 
@@ -105,6 +106,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
         <div className="flex items-center gap-2.5 px-5 py-4 border-b font-bold text-lg tracking-tight">
           <Bot className="size-5 text-primary" aria-hidden />
           SocialBot
+          <ThemeToggle className="ml-auto size-8 -mr-2 text-muted-foreground" />
         </div>
         <nav className="flex-1 p-2 space-y-0.5 overflow-y-auto">
           {NAV.map((item) => {
@@ -182,7 +184,11 @@ function StatusLine({
       <span
         className={cn(
           "size-1.5 rounded-full shrink-0",
-          ok === undefined ? "bg-muted-foreground/40" : ok ? "bg-emerald-400" : "bg-amber-400"
+          ok === undefined
+            ? "bg-muted-foreground/40"
+            : ok
+              ? "bg-emerald-500 dark:bg-emerald-400"
+              : "bg-amber-500 dark:bg-amber-400"
         )}
         aria-hidden
       />

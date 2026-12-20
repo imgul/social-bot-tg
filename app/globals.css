@@ -4,6 +4,42 @@
 
 @layer base {
   :root {
+    /* Light theme — quiet paper, same blue accent darkened for contrast. */
+    --background: 210 40% 98%;
+    --foreground: 215 30% 10%;
+
+    --card: 0 0% 100%;
+    --card-foreground: 215 30% 10%;
+
+    --popover: 0 0% 100%;
+    --popover-foreground: 215 30% 10%;
+
+    --primary: 210 60% 45%;
+    --primary-foreground: 0 0% 100%;
+
+    --secondary: 210 25% 94%;
+    --secondary-foreground: 215 20% 20%;
+
+    --muted: 210 25% 94%;
+    --muted-foreground: 215 12% 45%;
+
+    --accent: 210 25% 92%;
+    --accent-foreground: 215 25% 15%;
+
+    --destructive: 0 72% 45%;
+    --destructive-foreground: 0 0% 100%;
+
+    --border: 214 25% 88%;
+    --input: 214 25% 88%;
+    --ring: 210 60% 45%;
+
+    --radius: 0.625rem;
+
+    color-scheme: light;
+  }
+
+  .dark {
+    /* Dark theme (original palette, kept verbatim). */
     --background: 215 40% 9%;
     --foreground: 204 21% 93%;
 
@@ -33,6 +69,8 @@
     --ring: 210 47% 54%;
 
     --radius: 0.625rem;
+
+    color-scheme: dark;
   }
 
   * {
@@ -66,4 +104,20 @@
   h3 {
     letter-spacing: -0.01em;
   }
+}
+
+/* Login backdrop wash — theme-aware (was a hardcoded dark gradient). */
+.login-bg {
+  background: radial-gradient(
+    ellipse at 20% 10%,
+    hsl(214 45% 93%),
+    hsl(210 40% 97%) 60%
+  );
+}
+.dark .login-bg {
+  background: radial-gradient(
+    ellipse at 20% 10%,
+    hsl(213 33% 16%),
+    hsl(215 40% 9%) 60%
+  );
 }

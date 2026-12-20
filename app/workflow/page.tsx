@@ -336,7 +336,7 @@ function PageHeader({
       </div>
       <div className="flex items-center gap-3">
         {dirty && (
-          <span className="text-xs text-amber-400" role="status">
+          <span className="text-xs text-amber-700 dark:text-amber-400" role="status">
             Unsaved changes
           </span>
         )}

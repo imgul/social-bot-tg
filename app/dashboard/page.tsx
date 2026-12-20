@@ -94,11 +94,23 @@ export default function DashboardPage() {
 
       <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-3.5">
         <StatCard label="Total posts" value={stats.total_posts} />
-        <StatCard label="Needs review" value={stats.ready} tone="text-amber-400" />
+        <StatCard
+          label="Needs review"
+          value={stats.ready}
+          tone="text-amber-700 dark:text-amber-400"
+        />
         <StatCard label="Approved" value={stats.approved} tone="text-primary" />
-        <StatCard label="Published" value={stats.published} tone="text-emerald-400" />
+        <StatCard
+          label="Published"
+          value={stats.published}
+          tone="text-emerald-700 dark:text-emerald-400"
+        />
         <StatCard label="Filtered out" value={stats.filtered} tone="text-destructive" />
-        <StatCard label="Channels" value={stats.channels} tone="text-violet-400" />
+        <StatCard
+          label="Channels"
+          value={stats.channels}
+          tone="text-violet-700 dark:text-violet-400"
+        />
       </div>
 
       <div className="grid lg:grid-cols-2 gap-4">
