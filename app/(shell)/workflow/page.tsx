@@ -372,6 +372,7 @@ const LLM_PRESETS: { id: string; label: string; base_url: string; model: string 
   { id: "openrouter", label: "OpenRouter", base_url: "https://openrouter.ai/api/v1", model: "openai/gpt-4o-mini" },
   { id: "groq", label: "Groq", base_url: "https://api.groq.com/openai/v1", model: "llama-3.3-70b-versatile" },
   { id: "deepseek", label: "DeepSeek", base_url: "https://api.deepseek.com/v1", model: "deepseek-chat" },
+  { id: "gemini", label: "Google Gemini", base_url: "https://generativelanguage.googleapis.com/v1beta/openai", model: "gemini-2.5-flash" },
   { id: "ollama", label: "Ollama (local)", base_url: "http://localhost:11434/v1", model: "llama3.2" },
   { id: "custom", label: "Custom (OpenAI-compatible)", base_url: "", model: "" },
 ];

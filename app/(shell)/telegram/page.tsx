@@ -677,7 +677,7 @@ export default function TelegramPage() {
           </div>
 
           {/* ---- footer actions per step ---- */}
-          <div className="flex items-center justify-between gap-2 border-t pt-4">
+          <div className="flex items-center justify-between gap-3 border-t pt-4 flex-wrap">
             <div>
               {wizStep > 1 && wizStep < 4 && (
                 <Button
