@@ -209,3 +209,23 @@ test("extractPost still handles native channel_post", () => {
   assert.equal(p!.chat_id, "-100555");
   assert.equal(p!.message_id, 77);
 });
+
+// ---------------------------------------------------------------- webhookSecret
+import { webhookSecret } from "../lib/tg";
+
+test("webhookSecret only accepts Telegram-safe secret formats", () => {
+  const orig = process.env.TELEGRAM_WEBHOOK_SECRET;
+  try {
+    process.env.TELEGRAM_WEBHOOK_SECRET = "abc-XYZ_123";
+    assert.equal(webhookSecret(), "abc-XYZ_123");
+    process.env.TELEGRAM_WEBHOOK_SECRET = "has spaces!";
+    assert.equal(webhookSecret(), null); // would make setWebhook 400
+    process.env.TELEGRAM_WEBHOOK_SECRET = "";
+    assert.equal(webhookSecret(), null);
+    delete process.env.TELEGRAM_WEBHOOK_SECRET;
+    assert.equal(webhookSecret(), null);
+  } finally {
+    if (orig !== undefined) process.env.TELEGRAM_WEBHOOK_SECRET = orig;
+    else delete process.env.TELEGRAM_WEBHOOK_SECRET;
+  }
+});

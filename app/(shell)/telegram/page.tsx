@@ -36,7 +36,13 @@ import { cn } from "@/lib/utils";
 type Status = {
   account: { connected: boolean; phone?: string; connected_at?: string };
   bot: { connected: boolean; username?: string };
-  webhook?: { urlSet: boolean; pending: number; lastError: string | null } | null;
+  webhook?: {
+    urlSet: boolean;
+    pending: number;
+    lastError: string | null;
+    allowedUpdates: string[] | null;
+  } | null;
+  webhookSyncError?: string;
 };
 
 type Channel = {
@@ -826,9 +832,18 @@ export default function TelegramPage() {
           <CardContent className="mt-auto space-y-3">
             {status?.bot.connected ? (
               <div className="flex items-center gap-3">
-                {status?.webhook && !status.webhook.urlSet ? (
+                {status?.webhookSyncError ? (
+                  <p className="text-sm font-medium text-destructive flex-1">
+                    Webhook resync failed: {status.webhookSyncError}
+                  </p>
+                ) : status?.webhook && !status.webhook.urlSet ? (
                   <p className="text-sm font-medium text-destructive flex-1">
                     Webhook not registered — remove and reconnect the bot.
+                  </p>
+                ) : status?.webhook?.allowedUpdates &&
+                  !status.webhook.allowedUpdates.includes("message") ? (
+                  <p className="text-sm font-medium text-amber-600 dark:text-amber-500 flex-1">
+                    Webhook outdated — retrying…
                   </p>
                 ) : status?.webhook?.lastError ? (
                   <p className="text-sm font-medium text-destructive flex-1">
