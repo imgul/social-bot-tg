@@ -123,6 +123,10 @@ function Studio({ id }: { id: number }) {
   const [edges, setEdges] = useState<Edge[]>([]);
   const [dirty, setDirty] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [autoSaveState, setAutoSaveState] = useState<"idle" | "pending" | "saved" | "error">("idle");
+  const [, setEditRevision] = useState(0);
+  const editRevision = useRef(0);
+  const draggingNode = useRef(false);
   const [issues, setIssues] = useState<any[] | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [search, setSearch] = useState("");
@@ -148,11 +152,17 @@ function Studio({ id }: { id: number }) {
     (category === "all" || n.group === category) && `${n.label} ${n.description}`.toLowerCase().includes(search.toLowerCase())
   ), [category, search]);
 
+  function markDirty() {
+    editRevision.current += 1;
+    setEditRevision(editRevision.current);
+    setDirty(true);
+    setAutoSaveState("pending");
+  }
   const snap = useCallback(() => ({ nodes: structuredClone(nodes), edges: structuredClone(edges) }), [nodes, edges]);
   const commit = useCallback((nextNodes: CanvasNode[], nextEdges = edges) => {
     history.current = [...history.current.slice(-39), snap()];
     future.current = [];
-    setNodes(nextNodes); setEdges(nextEdges); setDirty(true);
+    setNodes(nextNodes); setEdges(nextEdges); markDirty();
   }, [edges, snap]);
 
   async function load() {
@@ -162,7 +172,10 @@ function Studio({ id }: { id: number }) {
       const graph = f.definition || { nodes: [], edges: [] };
       setNodes(graph.nodes.map((n: any) => ({ ...n, type: "studio", data: { type: n.type, config: resolveConfig(n.type, n.config), label: n.label } })));
       setEdges(graph.edges.map((e: any) => ({ ...e, type: "smoothstep", animated: false })));
+      editRevision.current = 0;
+      setEditRevision(0);
       setDirty(false);
+      setAutoSaveState("saved");
       setExecutions(f.executions || []);
       const [postData, ch, cats] = await Promise.all([
         api<any>("/posts?limit=100&status=all"), api<any[]>("/channels"), api<any[]>("/categories"),
@@ -184,11 +197,11 @@ function Studio({ id }: { id: number }) {
 
   const onNodesChange = useCallback((changes: NodeChange<CanvasNode>[]) => {
     setNodes((current) => applyNodeChanges(changes, current) as CanvasNode[]);
-    if (changes.some((c) => c.type === "remove" || c.type === "position")) setDirty(true);
+    if (changes.some((c) => c.type === "remove")) markDirty();
   }, []);
   const onEdgesChange = useCallback((changes: any[]) => {
     setEdges((current) => applyEdgeChanges(changes, current));
-    if (changes.some((c) => c.type === "remove")) setDirty(true);
+    if (changes.some((c) => c.type === "remove")) markDirty();
   }, []);
   const onConnect = useCallback((connection: Connection) => {
     const candidate = addEdge({ ...connection, type: "smoothstep", animated: false }, edges);
@@ -218,11 +231,11 @@ function Studio({ id }: { id: number }) {
   }
   function undo() {
     const previous = history.current.pop(); if (!previous) return;
-    future.current = [...future.current, snap()]; setNodes(previous.nodes); setEdges(previous.edges); setDirty(true);
+    future.current = [...future.current, snap()]; setNodes(previous.nodes); setEdges(previous.edges); markDirty();
   }
   function redo() {
     const next = future.current.pop(); if (!next) return;
-    history.current = [...history.current, snap()]; setNodes(next.nodes); setEdges(next.edges); setDirty(true);
+    history.current = [...history.current, snap()]; setNodes(next.nodes); setEdges(next.edges); markDirty();
   }
 
   function graph(): FlowDefinition {
@@ -233,15 +246,35 @@ function Studio({ id }: { id: number }) {
       viewport: vp,
     };
   }
-  async function save(): Promise<boolean> {
+  async function save(options: { quiet?: boolean } = {}): Promise<boolean> {
+    const revisionAtSave = editRevision.current;
+    const payload = { name, priority, definition: graph() };
     setSaving(true);
+    setAutoSaveState("pending");
     try {
-      const result = await api<any>(`/flows/${id}`, { method: "PATCH", body: { name, priority, definition: graph() } });
-      setFlow(result.flow); setDirty(false); setIssues(result.issues); toast.success("Draft saved");
+      const result = await api<any>(`/flows/${id}`, { method: "PATCH", body: payload });
+      setFlow(result.flow); setIssues(result.issues);
+      if (editRevision.current === revisionAtSave) {
+        setDirty(false);
+        setAutoSaveState("saved");
+      } else {
+        setDirty(true);
+        setAutoSaveState("pending");
+      }
+      if (!options.quiet) toast.success("Draft saved");
       return true;
-    } catch (e: any) { toast.error(e.message || "Could not save draft"); return false; }
-    finally { setSaving(false); }
+    } catch (e: any) {
+      setAutoSaveState("error");
+      if (!options.quiet) toast.error(e.message || "Could not save draft");
+      return false;
+    } finally { setSaving(false); }
   }
+
+  useEffect(() => {
+    if (!dirty || saving || draggingNode.current || autoSaveState === "error") return;
+    const timer = window.setTimeout(() => { void save({ quiet: true }); }, 900);
+    return () => window.clearTimeout(timer);
+  }, [dirty, saving, name, priority, nodes, edges, autoSaveState]);
   function validate() {
     const result = validateFlow(graph()); setIssues(result);
     const errors = result.filter((i) => i.severity === "error").length;
@@ -257,7 +290,7 @@ function Studio({ id }: { id: number }) {
     } catch (e: any) { if (e.issues) setIssues(e.issues); toast.error(e.message || "Could not change activation"); }
   }
   async function runTest() {
-    if (dirty) await save();
+    if (dirty && !(await save())) return;
     setRunning(true); setActiveExecution(null);
     try {
       const post_id = Number(testPost) || undefined;
@@ -330,20 +363,32 @@ function Studio({ id }: { id: number }) {
   const issueForNode = (nodeId: string) => issues?.filter((i) => i.nodeId === nodeId) || [];
 
   return (
-    <div className="-mx-4 -mt-3 flex h-[calc(100dvh-3.5rem)] min-h-[700px] flex-col overflow-hidden border-t bg-background sm:-mx-6 lg:-mx-8 lg:-mt-8 lg:h-[calc(100dvh-4.5rem)]">
+    <div className="flex h-full min-h-0 flex-col overflow-hidden bg-background">
       {/* Toolbar */}
       <div className="z-10 flex flex-wrap items-center gap-2 border-b bg-card px-3 py-2 sm:px-4">
         <Button variant="ghost" size="icon" asChild aria-label="Back to workflows"><Link href="/workflow"><ArrowLeft className="size-4" /></Link></Button>
         <div className="min-w-[180px] flex-1 sm:max-w-xs">
-          <Input aria-label="Workflow name" value={name} onChange={(e) => { setName(e.target.value); setDirty(true); }} className="h-8 border-transparent bg-transparent px-2 font-semibold focus-visible:border-input" />
-          <p className="px-2 text-[10px] text-muted-foreground">{dirty ? "Unsaved changes" : draftDiffers ? `Draft changes · active v${flow?.version}` : flow?.status === "active" && flow.enabled ? `Active · v${flow.version}` : "Draft"}</p>
+          <Input aria-label="Workflow name" value={name} onChange={(e) => { setName(e.target.value); markDirty(); }} className="h-8 border-transparent bg-transparent px-2 font-semibold focus-visible:border-input" />
+          <p className={cn("px-2 text-[10px]", autoSaveState === "error" ? "text-destructive" : "text-muted-foreground")}>
+            {saving || autoSaveState === "pending" && dirty
+              ? "Saving changes…"
+              : autoSaveState === "error"
+                ? "Auto-save failed · retrying on next edit"
+                : dirty
+                  ? "Unsaved changes"
+                  : draftDiffers
+                    ? `Draft saved · active v${flow?.version}`
+                    : flow?.status === "active" && flow.enabled
+                      ? `Active · v${flow.version}`
+                      : autoSaveState === "saved" ? "Draft saved" : "Draft"}
+          </p>
         </div>
         <span className={cn("hidden h-2 w-2 rounded-full sm:block", dirty ? "bg-amber-500" : "bg-emerald-500")} title={dirty ? "Unsaved changes" : "Saved"} />
         <div className="ml-auto flex flex-wrap items-center gap-1.5">
           <Button variant="ghost" size="icon" onClick={undo} title="Undo"><Undo2 className="size-4" /></Button>
           <Button variant="ghost" size="icon" onClick={redo} title="Redo"><Redo2 className="size-4" /></Button>
           <Button variant="outline" size="sm" onClick={validate}><CircleCheck className="mr-1.5 size-4" />Validate</Button>
-          <Button variant="outline" size="sm" onClick={save} disabled={!dirty || saving}>{saving ? <Loader2 className="mr-1.5 size-4 animate-spin" /> : <Save className="mr-1.5 size-4" />}Save</Button>
+          <Button variant="outline" size="sm" onClick={() => { void save(); }} disabled={!dirty || saving}>{saving ? <Loader2 className="mr-1.5 size-4 animate-spin" /> : <Save className="mr-1.5 size-4" />}Save</Button>
           <Button size="sm" onClick={runTest} disabled={running}>{running ? <Loader2 className="mr-1.5 size-4 animate-spin" /> : <Play className="mr-1.5 size-4" />}Test</Button>
           <Button size="sm" variant={flow?.status === "active" && flow.enabled && !draftDiffers && !dirty ? "secondary" : "default"} onClick={activate}>{flow?.status === "active" && flow.enabled && !draftDiffers && !dirty ? <X className="mr-1.5 size-4" /> : <Zap className="mr-1.5 size-4" />}{dirty || draftDiffers ? "Activate draft" : flow?.status === "active" && flow.enabled ? "Deactivate" : "Activate"}</Button>
         </div>
@@ -376,11 +421,12 @@ function Studio({ id }: { id: number }) {
             nodes={renderedNodes} edges={edges} nodeTypes={nodeTypes}
             onInit={(instance) => { rf.current = instance; const vp = flow?.definition?.viewport; if (vp) setTimeout(() => instance.setViewport({ x: vp.x, y: vp.y, zoom: vp.zoom ?? 1 }, { duration: 0 }), 0); }}
             onNodesChange={onNodesChange} onEdgesChange={onEdgesChange} onConnect={onConnect}
-            onNodeDragStart={() => { history.current = [...history.current.slice(-39), snap()]; future.current = []; setDirty(true); }}
-            onMoveEnd={(event) => { if (event) setDirty(true); }}
+            onNodeDragStart={() => { draggingNode.current = true; history.current = [...history.current.slice(-39), snap()]; future.current = []; }}
+            onNodeDragStop={() => { draggingNode.current = false; markDirty(); }}
+            onMoveEnd={(event) => { if (event) markDirty(); }}
             onNodeClick={(_, node) => { setSelectedId(node.id); setRightOpen(true); setContextMenu(null); }} onPaneClick={() => { setSelectedId(null); setContextMenu(null); }}
             onNodeContextMenu={(event, node) => { event.preventDefault(); setSelectedId(node.id); setContextMenu({ x: event.clientX, y: event.clientY, nodeId: node.id }); }}
-            onBeforeDelete={async () => { history.current = [...history.current.slice(-39), snap()]; future.current = []; setDirty(true); return true; }}
+            onBeforeDelete={async () => { history.current = [...history.current.slice(-39), snap()]; future.current = []; markDirty(); return true; }}
             fitView proOptions={{ hideAttribution: true }} snapToGrid snapGrid={[16, 16]} deleteKeyCode={["Backspace", "Delete"]}
             isValidConnection={(connection) => {
               const source = nodes.find((n) => n.id === connection.source); const target = nodes.find((n) => n.id === connection.target);
@@ -408,7 +454,7 @@ function Studio({ id }: { id: number }) {
             {!nodeDef.fields.length && <p className="text-xs text-muted-foreground">No configuration required.</p>}
             {issueForNode(selectedNode.id).map((issue, i) => <p key={i} className="mt-2 flex gap-1 text-xs text-destructive"><CircleAlert className="size-3.5 shrink-0" />{issue.message}</p>)}
             <Button variant="outline" size="sm" className="mt-4 w-full" onClick={() => { commit(nodes.filter((n) => n.id !== selectedNode.id), edges.filter((e) => e.source !== selectedNode.id && e.target !== selectedNode.id)); setSelectedId(null); }}><Trash2 className="mr-2 size-3.5" />Delete node</Button>
-          </div> : <div className="space-y-4 p-4"><div><p className="font-semibold">Workflow settings</p><p className="mt-1 text-xs text-muted-foreground">Graph selection runs the highest-priority active channel match first. Legacy automations keep their existing priority and merge behavior.</p></div><div className="space-y-1.5"><label className="text-xs font-medium">Priority</label><Input type="number" min={-1000} max={1000} value={priority} onChange={(e) => { setPriority(Math.max(-1000, Math.min(1000, Number(e.target.value) || 0))); setDirty(true); }} /><p className="text-[10px] text-muted-foreground">Higher priority wins when active graph triggers overlap.</p></div><div className="rounded-lg bg-muted/60 p-3 text-[10px] leading-relaxed text-muted-foreground">Draft edits never change the active production graph until you activate the draft. Executions keep their own definition snapshot.</div></div>}
+          </div> : <div className="space-y-4 p-4"><div><p className="font-semibold">Workflow settings</p><p className="mt-1 text-xs text-muted-foreground">Graph selection runs the highest-priority active channel match first. Legacy automations keep their existing priority and merge behavior.</p></div><div className="space-y-1.5"><label className="text-xs font-medium">Priority</label><Input type="number" min={-1000} max={1000} value={priority} onChange={(e) => { setPriority(Math.max(-1000, Math.min(1000, Number(e.target.value) || 0))); markDirty(); }} /><p className="text-[10px] text-muted-foreground">Higher priority wins when active graph triggers overlap.</p></div><div className="rounded-lg bg-muted/60 p-3 text-[10px] leading-relaxed text-muted-foreground">Draft edits never change the active production graph until you activate the draft. Executions keep their own definition snapshot.</div></div>}
         </aside>
       </div>
 
