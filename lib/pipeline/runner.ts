@@ -51,6 +51,7 @@ async function loadAutomations(): Promise<Automation[]> {
     category_ids: parseJson<number[]>(r.category_ids, []),
     stages: parseJson<string[]>(r.stages, []),
     platforms: parseJson<string[]>(r.platforms, []),
+    stage_config: parseJson<Record<string, any>>(r.stage_config, {}),
     instructions: r.instructions || "",
   }));
 }
@@ -97,10 +98,11 @@ async function runStages(postId: number): Promise<void> {
   const chMatches = channelMatches(autos, Number(post.channel_id));
   const autoMode = chMatches.length > 0;
   const done = new Set<string>();
-  let plan: { stages: string[]; platforms: string[] | null; instructions: string };
+  type NodeConfig = Record<string, { prompt?: string; target_language?: string }>;
+  let plan: { stages: string[]; platforms: string[] | null; instructions: string; config: NodeConfig };
 
   if (!autoMode) {
-    plan = { stages: [...defaultKeys], platforms: null, instructions: "" };
+    plan = { stages: [...defaultKeys], platforms: null, instructions: "", config: {} };
   } else {
     // pre-phase on raw text: filter if any channel-scope match wants it;
     // categorize if any wants it or filters by category (category unknown yet)
@@ -109,9 +111,13 @@ async function runStages(postId: number): Promise<void> {
       (a) => a.stages.includes("categorize") || a.category_ids.length > 0
     );
 
+    // node-level prompt overrides from channel-scope matches (available
+    // before category selection, which is what the pre-phase needs)
+    const preMerge = mergePlans(chMatches, defaultPlatforms);
+    const prePrompt = (key: string) => preMerge.config[key]?.prompt || byKey[key]?.prompt || null;
+
     if (wantFilter) {
-      const stage = byKey.filter;
-      const verdict = await runFilter(text, channelDesc, { prompt: stage?.prompt });
+      const verdict = await runFilter(text, channelDesc, { prompt: prePrompt("filter") });
       await q("UPDATE posts SET filter_verdict = ?, updated_at = ? WHERE id = ?", [
         JSON.stringify(verdict), nowIso(), postId,
       ]);
@@ -122,8 +128,7 @@ async function runStages(postId: number): Promise<void> {
       }
     }
     if (wantCategorize) {
-      const stage = byKey.categorize;
-      const res = await runCategorize(text, categories, { prompt: stage?.prompt });
+      const res = await runCategorize(text, categories, { prompt: prePrompt("categorize") });
       await q(
         "UPDATE posts SET category = ?, category_confidence = ?, tags = ?, updated_at = ? WHERE id = ?",
         [res.category, res.confidence, JSON.stringify(res.tags), nowIso(), postId]
@@ -143,6 +148,7 @@ async function runStages(postId: number): Promise<void> {
         stages: merged.stages.filter((k) => !done.has(k)),
         platforms: merged.platforms,
         instructions: merged.instructions,
+        config: merged.config,
       };
     } else {
       // channel matched but category didn't → default remainder
@@ -150,13 +156,17 @@ async function runStages(postId: number): Promise<void> {
         stages: defaultKeys.filter((k) => !done.has(k)),
         platforms: null,
         instructions: "",
+        config: {},
       };
     }
   }
 
   const toRun = new Set(plan.stages);
-  const promptFor = (stagePrompt: any) =>
-    [stagePrompt || null, plan.instructions || null].filter(Boolean).join("\n\n") || null;
+  // node prompt override → global stage prompt, with automation instructions appended
+  const promptFor = (key: string) =>
+    [plan.config[key]?.prompt || byKey[key]?.prompt || null, plan.instructions || null]
+      .filter(Boolean)
+      .join("\n\n") || null;
 
   let text0 = text;
   const sourceLang = detectLanguage(text0);
@@ -206,7 +216,7 @@ async function runStages(postId: number): Promise<void> {
     if (done.has(key)) continue;
 
     if (key === "filter") {
-      const verdict = await runFilter(text0, channelDesc, { prompt: promptFor(byKey.filter?.prompt) });
+      const verdict = await runFilter(text0, channelDesc, { prompt: promptFor("filter") });
       await q("UPDATE posts SET filter_verdict = ?, updated_at = ? WHERE id = ?", [
         JSON.stringify(verdict), nowIso(), postId,
       ]);
@@ -216,7 +226,7 @@ async function runStages(postId: number): Promise<void> {
         return;
       }
     } else if (key === "categorize") {
-      const res = await runCategorize(text0, categories, { prompt: promptFor(byKey.categorize?.prompt) });
+      const res = await runCategorize(text0, categories, { prompt: promptFor("categorize") });
       await q(
         "UPDATE posts SET category = ?, category_confidence = ?, tags = ?, updated_at = ? WHERE id = ?",
         [res.category, res.confidence, JSON.stringify(res.tags), nowIso(), postId]
@@ -225,16 +235,19 @@ async function runStages(postId: number): Promise<void> {
     } else if (key === "translate") {
       const stage = byKey.translate;
       const stageTarget = stage?.config ? parseJson<any>(stage.config, {}).target_language : null;
-      const res = await runTranslate(working, stageTarget || targetLang, sourceLang, {
-        prompt: promptFor(stage?.prompt),
-      });
+      const res = await runTranslate(
+        working,
+        plan.config.translate?.target_language || stageTarget || targetLang,
+        sourceLang,
+        { prompt: promptFor("translate") },
+      );
       working = res.text;
       await q("UPDATE posts SET translated_text = ?, target_language = ?, updated_at = ? WHERE id = ?", [
         res.text, res.target, nowIso(), postId,
       ]);
       done.add("translate");
     } else if (key === "rewrite") {
-      const res = await runRewrite(working, { prompt: promptFor(byKey.rewrite?.prompt) });
+      const res = await runRewrite(working, { prompt: promptFor("rewrite") });
       title = res.title;
       summary = res.summary;
       body = res.body;
@@ -256,7 +269,7 @@ async function runStages(postId: number): Promise<void> {
         tags,
         url: post.telegram_url,
         platforms: platforms.length ? platforms : undefined,
-        prompt: promptFor(byKey.generate?.prompt),
+        prompt: promptFor("generate"),
       });
       await q("UPDATE posts SET generated = ?, updated_at = ? WHERE id = ?", [
         JSON.stringify(generated), nowIso(), postId,

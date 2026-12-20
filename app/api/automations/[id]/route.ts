@@ -19,7 +19,7 @@ export async function PATCH(req: Request, { params }: Ctx) {
   if (error) return Response.json({ detail: error }, { status: 400 });
   await q(
     `UPDATE automations SET name = ?, enabled = ?, priority = ?, channel_ids = ?, category_ids = ?,
-       stages = ?, platforms = ?, instructions = ?, updated_at = ? WHERE id = ?`,
+       stages = ?, platforms = ?, stage_config = ?, instructions = ?, updated_at = ? WHERE id = ?`,
     [
       value!.name,
       value!.enabled ? 1 : 0,
@@ -28,6 +28,7 @@ export async function PATCH(req: Request, { params }: Ctx) {
       JSON.stringify(value!.category_ids),
       JSON.stringify(value!.stages),
       JSON.stringify(value!.platforms),
+      JSON.stringify(value!.stage_config),
       value!.instructions,
       nowIso(),
       Number(id),

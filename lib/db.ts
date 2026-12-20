@@ -186,6 +186,7 @@ CREATE TABLE IF NOT EXISTS automations (
   category_ids TEXT NOT NULL DEFAULT '[]',
   stages TEXT NOT NULL DEFAULT '[]',
   platforms TEXT NOT NULL DEFAULT '[]',
+  stage_config TEXT NOT NULL DEFAULT '{}',
   instructions TEXT NOT NULL DEFAULT '',
   created_at TEXT NOT NULL DEFAULT (datetime('now')),
   updated_at TEXT NOT NULL DEFAULT (datetime('now'))
@@ -293,6 +294,7 @@ CREATE TABLE IF NOT EXISTS automations (
   category_ids TEXT NOT NULL DEFAULT '[]',
   stages TEXT NOT NULL DEFAULT '[]',
   platforms TEXT NOT NULL DEFAULT '[]',
+  stage_config TEXT NOT NULL DEFAULT '{}',
   instructions TEXT NOT NULL DEFAULT '',
   created_at TEXT NOT NULL DEFAULT (to_char(now() at time zone 'utc', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')),
   updated_at TEXT NOT NULL DEFAULT (to_char(now() at time zone 'utc', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'))
@@ -311,10 +313,16 @@ export async function ensureSchema(): Promise<void> {
   if (!schemaPromise) {
     schemaPromise = (async () => {
       await execDdl(isPostgres() ? PG_SCHEMA : SQLITE_SCHEMA);
-      // Mark ready BEFORE seeding: seedIfEmpty() runs queries through q() →
+      // Mark ready BEFORE seeding/migrating: they run queries through q() →
       // ensureSchema(), which must return immediately instead of awaiting
       // this very promise (self-deadlock).
       schemaReady = true;
+      // migration: per-node stage customization (added after first release)
+      try {
+        await exec("ALTER TABLE automations ADD COLUMN stage_config TEXT NOT NULL DEFAULT '{}'", []);
+      } catch {
+        /* column already exists */
+      }
       try {
         await seedIfEmpty();
       } catch (e) {

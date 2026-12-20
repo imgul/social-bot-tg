@@ -9,6 +9,7 @@ export type Automation = {
   category_ids: number[];
   stages: string[];
   platforms: string[];
+  stage_config?: Record<string, { prompt?: string; target_language?: string }>;
   instructions?: string;
 };
 
@@ -55,7 +56,12 @@ export function channelMatches(autos: Automation[], channelId: number): Automati
 export function mergePlans(
   matched: Automation[],
   defaultPlatforms: string[]
-): { stages: string[]; platforms: string[]; instructions: string } {
+): {
+  stages: string[];
+  platforms: string[];
+  instructions: string;
+  config: Record<string, { prompt?: string; target_language?: string }>;
+} {
   const stages: string[] = [];
   for (const a of matched) {
     for (const k of a.stages) {
@@ -86,5 +92,13 @@ export function mergePlans(
     .filter(Boolean)
     .join("\n\n");
 
-  return { stages, platforms, instructions };
+  // per-node customization: highest-priority workflow wins per stage
+  const config: Record<string, { prompt?: string; target_language?: string }> = {};
+  for (const a of matched) {
+    for (const [k, v] of Object.entries(a.stage_config || {})) {
+      if (!config[k] && v && typeof v === "object") config[k] = v;
+    }
+  }
+
+  return { stages, platforms, instructions, config };
 }

@@ -321,3 +321,32 @@ test("mergePlans: stage order + dedupe, platform union + wildcard, instructions"
   assert.deepEqual(bad.stages, ["filter"]);
   assert.deepEqual(bad.platforms, ["x"]);
 });
+
+test("mergePlans: per-node config, highest priority wins", () => {
+  const matched = [
+    A({ id: 1, priority: 10, stages: ["rewrite"], stage_config: { rewrite: { prompt: "Sharp tone." } } }),
+    A({ id: 2, priority: 5, stages: ["rewrite", "translate"], stage_config: { rewrite: { prompt: "Low prio." }, translate: { target_language: "fa" } } }),
+  ];
+  const m = mergePlans(matched, []);
+  assert.equal(m.config.rewrite?.prompt, "Sharp tone."); // priority 10 wins
+  assert.equal(m.config.translate?.target_language, "fa");
+});
+
+test("automation validate sanitizes stage_config", async () => {
+  const { validate } = await import("../lib/automations");
+  const { value } = validate({
+    name: "t",
+    stages: ["filter"],
+    platforms: [],
+    stage_config: {
+      filter: { prompt: "  skip ads  ", bogus: 1 },
+      translate: { target_language: "  fa  " },
+      generate: { prompt: "" },
+      nope: { prompt: "x" },
+    },
+  });
+  assert.deepEqual(value!.stage_config, {
+    filter: { prompt: "skip ads" },
+    translate: { target_language: "fa" },
+  });
+});
