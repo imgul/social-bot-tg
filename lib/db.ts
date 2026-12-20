@@ -14,6 +14,7 @@ export type Row = Record<string, any>;
 let sqliteDb: any = null;
 let pgPool: any = null;
 let schemaReady = false;
+let schemaPromise: Promise<void> | null = null;
 
 const isPostgres = () => !!process.env.DATABASE_URL;
 
@@ -279,9 +280,25 @@ CREATE TABLE IF NOT EXISTS settings (
 
 export async function ensureSchema(): Promise<void> {
   if (schemaReady) return;
-  await execDdl(isPostgres() ? PG_SCHEMA : SQLITE_SCHEMA);
-  schemaReady = true;
-  await seedIfEmpty();
+  // A single in-flight promise: concurrent requests (e.g. Promise.all routes)
+  // must not run DDL + seeding twice — seeding twice trips UNIQUE(workflows.key).
+  if (!schemaPromise) {
+    schemaPromise = (async () => {
+      await execDdl(isPostgres() ? PG_SCHEMA : SQLITE_SCHEMA);
+      // Mark ready BEFORE seeding: seedIfEmpty() runs queries through q() →
+      // ensureSchema(), which must return immediately instead of awaiting
+      // this very promise (self-deadlock).
+      schemaReady = true;
+      try {
+        await seedIfEmpty();
+      } catch (e) {
+        schemaReady = false; // failed seed retries on the next request
+        schemaPromise = null;
+        throw e;
+      }
+    })();
+  }
+  await schemaPromise;
 }
 
 // ---------------------------------------------------------------- helpers

@@ -15,7 +15,8 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
-import { api } from "@/lib/client";
+import { ErrorState, ListSkeleton } from "@/components/async-state";
+import { api, UnauthorizedError } from "@/lib/client";
 
 type Account = {
   id: number;
@@ -28,8 +29,8 @@ type Account = {
 
 const PLATFORMS = ["x", "linkedin", "instagram", "facebook", "whatsapp", "telegram"];
 const LABELS: Record<string, string> = {
-  x: "𝕏 X / Twitter", linkedin: "💼 LinkedIn", instagram: "📸 Instagram",
-  facebook: "👤 Facebook", whatsapp: "💬 WhatsApp Channel", telegram: "✈️ Telegram channel",
+  x: "X / Twitter", linkedin: "LinkedIn", instagram: "Instagram",
+  facebook: "Facebook", whatsapp: "WhatsApp Channel", telegram: "Telegram channel",
 };
 const HINTS: Record<string, string> = {
   x: "access_token (OAuth2 user context bearer)",
@@ -41,29 +42,51 @@ const HINTS: Record<string, string> = {
 };
 
 export default function AccountsPage() {
-  const [rows, setRows] = useState<Account[]>([]);
+  const [rows, setRows] = useState<Account[] | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [editing, setEditing] = useState<Account | "new" | null>(null);
 
-  const load = useCallback(() => {
-    api<Account[]>("/social-accounts").then(setRows).catch((e) => toast.error(e.message));
-  }, []);
-  useEffect(load, [load]);
-
-  async function del(id: number) {
-    if (!confirm("Disconnect this account?")) return;
+  const load = useCallback(async () => {
     try {
-      await api(`/social-accounts/${id}`, { method: "DELETE" });
+      setRows(await api<Account[]>("/social-accounts"));
+      setLoadError(null);
+    } catch (ex: any) {
+      if (ex instanceof UnauthorizedError) {
+        window.location.href = "/login";
+        return;
+      }
+      setLoadError(ex?.message || "The server returned an error.");
+    }
+  }, []);
+  useEffect(() => {
+    load();
+  }, [load]);
+
+  async function del(a: Account) {
+    const label = `${LABELS[a.platform] || a.platform}${a.name ? ` (${a.name})` : ""}`;
+    if (!confirm(`Disconnect ${label}? Publishing to it stops until you reconnect it.`)) return;
+    try {
+      await api(`/social-accounts/${a.id}`, { method: "DELETE" });
+      toast.success(`Disconnected ${label}`);
       load();
     } catch (ex: any) {
-      toast.error(ex.message);
+      toast.error(`Couldn't disconnect the account: ${ex.message}`);
     }
   }
 
+  const showError = loadError && rows === null;
+  const showEmpty = rows !== null && rows.length === 0;
+
   return (
     <div className="space-y-5">
-      <div className="flex items-center justify-between">
-        <h1 className="text-2xl font-bold">Social accounts</h1>
-        <Button onClick={() => setEditing("new")}>+ Connect account</Button>
+      <div className="flex items-center justify-between gap-4 flex-wrap">
+        <div>
+          <h1 className="text-2xl font-bold">Social accounts</h1>
+          <p className="text-sm text-muted-foreground mt-1">
+            Where approved posts get published.
+          </p>
+        </div>
+        <Button onClick={() => setEditing("new")}>Connect account</Button>
       </div>
 
       <Card className="p-4 text-sm text-muted-foreground leading-relaxed border-primary/30">
@@ -73,18 +96,34 @@ export default function AccountsPage() {
       </Card>
 
       <div className="space-y-2.5">
-        {rows.length === 0 && (
-          <Card className="p-8 text-center text-muted-foreground text-sm">
-            No social accounts connected yet.
+        {showError && <ErrorState what="social accounts" error={loadError} onRetry={load} />}
+        {rows === null && !showError && <ListSkeleton rows={3} />}
+        {showEmpty && (
+          <Card className="p-8 text-center">
+            <p className="text-sm font-medium">No social accounts connected</p>
+            <p className="mt-1 text-xs text-muted-foreground">
+              Connect an account so approved posts have somewhere to go — without credentials,
+              publishing stays in dry-run.
+            </p>
+            <Button variant="outline" size="sm" className="mt-4" onClick={() => setEditing("new")}>
+              Connect account
+            </Button>
           </Card>
         )}
-        {rows.map((a) => (
-          <div key={a.id} className="flex items-center gap-4 rounded-xl border bg-card px-5 py-4">
+        {(rows || []).map((a) => (
+          <div
+            key={a.id}
+            className="row-hover flex items-center gap-4 rounded-xl border bg-card px-5 py-4 transition-colors"
+          >
             <div className="flex-1 min-w-0">
-              <div className="font-semibold">
-                {a.enabled ? "🔗" : "⏸"} {LABELS[a.platform] || a.platform} — {a.name || "default"}
+              <div className="flex items-center gap-2 font-medium">
+                <span
+                  className={`size-2 rounded-full shrink-0 ${a.enabled ? "bg-emerald-400" : "bg-muted-foreground/50"}`}
+                  aria-hidden
+                />
+                {LABELS[a.platform] || a.platform} — {a.name || "default"}
               </div>
-              <div className="text-xs text-muted-foreground truncate">
+              <div className="text-xs text-muted-foreground truncate mt-0.5">
                 {HINTS[a.platform]} ·{" "}
                 {a.has_credentials ? "credentials set" : "dry-run (no credentials)"}
               </div>
@@ -93,7 +132,7 @@ export default function AccountsPage() {
               <Button size="sm" variant="outline" onClick={() => setEditing(a)}>
                 Edit
               </Button>
-              <Button size="sm" variant="destructive" onClick={() => del(a.id)}>
+              <Button size="sm" variant="destructive" onClick={() => del(a)}>
                 Delete
               </Button>
             </div>
@@ -135,17 +174,17 @@ function AccountDialog({
     try {
       cfg = JSON.parse(config || "{}");
     } catch {
-      return toast.error("Invalid JSON");
+      return toast.error("Config isn't valid JSON — check commas, quotes, and brackets.");
     }
     setBusy(true);
     try {
       const body = { platform: account?.platform || platform, name, enabled, config: cfg };
       if (account) await api(`/social-accounts/${account.id}`, { method: "PATCH", body });
       else await api("/social-accounts", { method: "POST", body });
-      toast.success("Saved ✓");
+      toast.success(account ? "Account saved" : "Account connected");
       onSaved();
     } catch (ex: any) {
-      toast.error(ex.message);
+      toast.error(`Couldn't save the account: ${ex.message}`);
     } finally {
       setBusy(false);
     }
@@ -161,10 +200,11 @@ function AccountDialog({
           <div>
             <Label>Platform</Label>
             <select
-              className="mt-1.5 w-full h-9 rounded-md border border-input bg-background px-3 text-sm disabled:opacity-60"
+              className="mt-1.5 w-full h-9 rounded-md border border-input bg-background px-3 text-sm disabled:opacity-60 focus-visible:outline-none focus-visible:ring-1 ring-ring"
               value={platform}
               disabled={!!account}
               onChange={(e) => setPlatform(e.target.value)}
+              aria-label="Platform"
             >
               {PLATFORMS.map((p) => (
                 <option key={p} value={p}>
@@ -183,9 +223,7 @@ function AccountDialog({
             />
           </div>
           <div>
-            <Label>
-              Config (JSON) — keys: {HINTS[account?.platform || platform]}
-            </Label>
+            <Label>Config (JSON) — keys: {HINTS[account?.platform || platform]}</Label>
             <Textarea
               rows={6}
               className="mt-1.5 font-mono text-xs"
@@ -200,7 +238,7 @@ function AccountDialog({
         </div>
         <DialogFooter>
           <Button variant="outline" onClick={onClose}>Cancel</Button>
-          <Button onClick={save} disabled={busy}>Save</Button>
+          <Button onClick={save} disabled={busy}>{busy ? "Saving…" : "Save"}</Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>

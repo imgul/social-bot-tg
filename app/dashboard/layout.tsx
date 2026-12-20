@@ -3,19 +3,29 @@
 import { useEffect, useState } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import Link from "next/link";
-import { toast } from "sonner";
+import {
+  Bot,
+  Inbox as InboxIcon,
+  LayoutDashboard,
+  Link2,
+  LogOut,
+  Radio,
+  Send,
+  Tags,
+  Workflow as WorkflowIcon,
+} from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { api, getToken, setToken, UnauthorizedError } from "@/lib/client";
 import { cn } from "@/lib/utils";
 
 const NAV = [
-  { href: "/dashboard", label: "Dashboard", icon: "📊" },
-  { href: "/inbox", label: "Inbox", icon: "📥" },
-  { href: "/published", label: "Published", icon: "🚀" },
-  { href: "/workflow", label: "Workflow", icon: "⚙️" },
-  { href: "/channels", label: "Channels", icon: "📡" },
-  { href: "/categories", label: "Categories", icon: "🏷️" },
-  { href: "/accounts", label: "Social Accounts", icon: "🔗" },
+  { href: "/dashboard", label: "Dashboard", icon: LayoutDashboard },
+  { href: "/inbox", label: "Inbox", icon: InboxIcon },
+  { href: "/published", label: "Published", icon: Send },
+  { href: "/workflow", label: "Workflow", icon: WorkflowIcon },
+  { href: "/channels", label: "Channels", icon: Radio },
+  { href: "/categories", label: "Categories", icon: Tags },
+  { href: "/accounts", label: "Social Accounts", icon: Link2 },
 ];
 
 export default function DashboardLayout({ children }: { children: React.ReactNode }) {
@@ -34,14 +44,20 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
           router.replace("/login");
           return;
         }
+        if (!alive) return;
         setReady(true);
-        const s = await api<any>("/stats");
-        if (alive) {
-          setConn({ tg: s.telegram_connected, llm: s.llm_available });
-          setInboxCount(s.ready || 0);
+        try {
+          const s = await api<any>("/stats");
+          if (alive) {
+            setConn({ tg: s.telegram_connected, llm: s.llm_available });
+            setInboxCount(s.ready || 0);
+          }
+        } catch {
+          /* pages surface their own errors; the shell doesn't need stats */
         }
       } catch (ex) {
         if (ex instanceof UnauthorizedError) router.replace("/login");
+        else if (alive) setReady(true); // server hiccup: show the shell, pages will report
       }
     })();
     return () => {
@@ -49,7 +65,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
     };
   }, [router]);
 
-  // refresh inbox badge when on inbox-adjacent pages
+  // keep the inbox badge and status footer fresh
   useEffect(() => {
     if (!ready) return;
     const t = setInterval(async () => {
@@ -58,7 +74,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
         setInboxCount(s.ready || 0);
         setConn({ tg: s.telegram_connected, llm: s.llm_available });
       } catch {
-        /* ignore */
+        /* ignore transient refresh failures */
       }
     }, 15000);
     return () => clearInterval(t);
@@ -76,36 +92,40 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
 
   if (!ready) {
     return (
-      <div className="min-h-screen flex items-center justify-center text-muted-foreground">
-        Loading…
+      <div className="min-h-screen flex flex-col items-center justify-center gap-3" role="status">
+        <Bot className="size-8 text-primary animate-pulse" aria-hidden />
+        <span className="text-sm text-muted-foreground">SocialBot</span>
       </div>
     );
   }
 
   return (
     <div className="flex h-screen overflow-hidden">
-      <aside className="w-[230px] shrink-0 border-r bg-card flex flex-col">
-        <div className="flex items-center gap-2.5 px-5 py-4 border-b font-bold text-lg">
-          <span className="text-xl">🤖</span> SocialBot
+      <aside className="w-[230px] shrink-0 border-r bg-background flex flex-col">
+        <div className="flex items-center gap-2.5 px-5 py-4 border-b font-bold text-lg tracking-tight">
+          <Bot className="size-5 text-primary" aria-hidden />
+          SocialBot
         </div>
         <nav className="flex-1 p-2 space-y-0.5 overflow-y-auto">
           {NAV.map((item) => {
             const active = pathname === item.href || pathname.startsWith(item.href + "/");
+            const Icon = item.icon;
             return (
               <Link
                 key={item.href}
                 href={item.href}
+                aria-current={active ? "page" : undefined}
                 className={cn(
-                  "flex items-center gap-2.5 px-3 py-2.5 rounded-lg text-sm font-medium transition-colors",
+                  "flex items-center gap-2.5 px-3 py-2.5 rounded-lg text-sm transition-colors focus-visible:outline-none focus-visible:ring-1 ring-ring",
                   active
-                    ? "bg-primary text-primary-foreground"
-                    : "text-muted-foreground hover:bg-accent hover:text-accent-foreground"
+                    ? "bg-primary/15 text-primary font-medium"
+                    : "text-muted-foreground hover:bg-accent hover:text-accent-foreground font-normal"
                 )}
               >
-                <span>{item.icon}</span>
+                <Icon className="size-4 shrink-0" aria-hidden />
                 <span>{item.label}</span>
                 {item.href === "/inbox" && inboxCount > 0 && (
-                  <span className="ml-auto bg-destructive text-destructive-foreground text-[11px] font-bold px-1.5 py-px rounded-full">
+                  <span className="ml-auto bg-destructive text-destructive-foreground text-[11px] font-semibold tnum px-1.5 py-px rounded-full">
                     {inboxCount}
                   </span>
                 )}
@@ -114,15 +134,27 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
           })}
         </nav>
         <div className="p-3.5 border-t space-y-2">
-          <div className="text-xs">
-            <div className={conn?.tg ? "text-emerald-400" : "text-amber-400"}>
-              ● Telegram: {conn?.tg ? "connected" : "demo mode"}
-            </div>
-            <div className={conn?.llm ? "text-emerald-400" : "text-amber-400"}>
-              ● LLM: {conn?.llm ? "active" : "heuristic mode"}
-            </div>
+          <div className="text-xs space-y-1" aria-live="polite">
+            <StatusLine
+              ok={conn?.tg}
+              label="Telegram"
+              onText="connected"
+              offText="demo mode"
+            />
+            <StatusLine
+              ok={conn?.llm}
+              label="LLM"
+              onText="active"
+              offText="heuristic mode"
+            />
           </div>
-          <Button variant="ghost" size="sm" className="w-full justify-start text-muted-foreground" onClick={logout}>
+          <Button
+            variant="ghost"
+            size="sm"
+            className="w-full justify-start text-muted-foreground"
+            onClick={logout}
+          >
+            <LogOut className="size-3.5" aria-hidden />
             Log out
           </Button>
         </div>
@@ -130,6 +162,33 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
       <main className="flex-1 overflow-y-auto p-8">
         <div className="max-w-[1200px] mx-auto">{children}</div>
       </main>
+    </div>
+  );
+}
+
+function StatusLine({
+  ok,
+  label,
+  onText,
+  offText,
+}: {
+  ok: boolean | undefined;
+  label: string;
+  onText: string;
+  offText: string;
+}) {
+  return (
+    <div className="flex items-center gap-1.5">
+      <span
+        className={cn(
+          "size-1.5 rounded-full shrink-0",
+          ok === undefined ? "bg-muted-foreground/40" : ok ? "bg-emerald-400" : "bg-amber-400"
+        )}
+        aria-hidden
+      />
+      <span className="text-muted-foreground">
+        {label}: {ok === undefined ? "checking…" : ok ? onText : offText}
+      </span>
     </div>
   );
 }

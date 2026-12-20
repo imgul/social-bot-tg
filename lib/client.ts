@@ -42,7 +42,17 @@ export async function api<T = any>(path: string, opts: { method?: string; body?:
     throw new UnauthorizedError();
   }
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(typeof data.detail === "string" ? data.detail : res.statusText);
+  if (!res.ok) {
+    const reason =
+      typeof data.error === "string"
+        ? data.error
+        : typeof data.message === "string"
+          ? data.message
+          : typeof data.detail === "string"
+            ? data.detail
+            : `The server returned HTTP ${res.status}`;
+    throw new Error(reason);
+  }
   return data as T;
 }
 
