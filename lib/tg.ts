@@ -56,11 +56,21 @@ export async function setBotToken(token: string): Promise<void> {
  */
 export const WEBHOOK_VERSION = "2";
 
+/**
+ * Telegram's secret_token must be 1–256 chars of [A-Za-z0-9_-]. An env var
+ * with other characters would make setWebhook fail (or the route reject every
+ * update) — treat invalid values as unset on BOTH sides so they stay in sync.
+ */
+export function webhookSecret(): string | null {
+  const s = process.env.TELEGRAM_WEBHOOK_SECRET || "";
+  return /^[A-Za-z0-9_-]{1,256}$/.test(s) ? s : null;
+}
+
 export async function registerWebhook(
   token: string,
   origin: string
 ): Promise<{ ok: boolean; error?: string }> {
-  const secret = process.env.TELEGRAM_WEBHOOK_SECRET;
+  const secret = webhookSecret();
   try {
     const res = await fetch(`https://api.telegram.org/bot${token}/setWebhook`, {
       method: "POST",
@@ -81,7 +91,12 @@ export async function registerWebhook(
 
 export async function getWebhookInfo(
   token: string
-): Promise<{ urlSet: boolean; pending: number; lastError: string | null } | null> {
+): Promise<{
+  urlSet: boolean;
+  pending: number;
+  lastError: string | null;
+  allowedUpdates: string[] | null;
+} | null> {
   try {
     const res = await fetch(`https://api.telegram.org/bot${token}/getWebhookInfo`, {
       signal: AbortSignal.timeout(10_000),
@@ -93,6 +108,7 @@ export async function getWebhookInfo(
       urlSet: !!r.url,
       pending: r.pending_update_count || 0,
       lastError: r.last_error_message || null,
+      allowedUpdates: Array.isArray(r.allowed_updates) ? r.allowed_updates : null,
     };
   } catch {
     return null;

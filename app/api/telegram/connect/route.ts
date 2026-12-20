@@ -22,7 +22,13 @@ export async function GET(req: Request) {
   if (denied) return denied;
   const [account, botToken] = await Promise.all([accountStatus(), getBotToken()]);
   let bot: { connected: boolean; username?: string } = { connected: !!botToken };
-  let webhook: { urlSet: boolean; pending: number; lastError: string | null } | null = null;
+  let webhook: {
+    urlSet: boolean;
+    pending: number;
+    lastError: string | null;
+    allowedUpdates: string[] | null;
+  } | null = null;
+  let webhookSyncError = "";
   if (botToken) {
     try {
       const res = await fetch(`https://api.telegram.org/bot${botToken}/getMe`, {
@@ -40,13 +46,23 @@ export async function GET(req: Request) {
       if (version !== WEBHOOK_VERSION) {
         const origin = new URL(req.url).origin;
         const r = await registerWebhook(botToken, origin);
-        if (r.ok) await setSetting("telegram_webhook_version", WEBHOOK_VERSION);
-        else console.error("webhook resync failed:", r.error);
+        if (r.ok) {
+          await setSetting("telegram_webhook_version", WEBHOOK_VERSION);
+          await setSetting("telegram_webhook_sync_error", "");
+        } else {
+          webhookSyncError = r.error || "unknown error";
+          await setSetting("telegram_webhook_sync_error", webhookSyncError);
+          console.error("webhook resync failed:", r.error);
+        }
+      } else {
+        webhookSyncError = await getSetting<string>("telegram_webhook_sync_error", "");
       }
       webhook = await getWebhookInfo(botToken);
+      // cache for the public health endpoint (no auth, no Telegram call)
+      if (webhook) await setSetting("telegram_webhook_info", webhook);
     }
   }
-  return Response.json({ account, bot, webhook });
+  return Response.json({ account, bot, webhook, webhookSyncError });
 }
 
 export async function POST(req: Request) {
