@@ -14,9 +14,10 @@ import { runRewrite } from "../pipeline/rewrite";
 import { runGenerate } from "../pipeline/generate";
 import { getBotToken } from "../tg";
 import { sendTelegramMessage } from "../telegram";
-import { chat, llmStatus } from "../llm";
+import { chat, chatJson, llmStatus } from "../llm";
 import { runGoogleSheetsOperation } from "./google-sheets";
 import { evaluateCondition, interpolateJsonStrings, parseVariablesObject, renderTemplate, resolveVariablePath } from "./variables";
+import { formatPlatformDraft, mergeBranchValues, normalizeEvaluation, selectSwitchBranch } from "./node-utils";
 
 export type NodeHandlerResult = {
   output?: Record<string, any>;
@@ -241,6 +242,46 @@ export const HANDLERS: Record<string, NodeHandler> = {
     return { output: { ...incoming, summary, text: summary } };
   },
 
+  content_evaluator: async (ctx) => {
+    const incoming = ctx.input.in || {};
+    const text = primaryText(ctx.input);
+    if (!text) return { error: "Content Evaluator received no text." };
+    const status = await llmStatus();
+    if (!status.available) return { error: "Content Evaluator needs a connected LLM. Open Workflow Settings → Model connection and configure a provider." };
+    const readyThreshold = Math.max(0, Math.min(100, Math.round(Number(ctx.config.ready_score) || 80)));
+    const rejectThreshold = Math.max(0, Math.min(100, Math.round(Number(ctx.config.reject_score) || 40)));
+    if (rejectThreshold >= readyThreshold) return { error: "Content Evaluator thresholds are invalid: reject must be lower than ready." };
+    const guidance = String(ctx.config.instructions || "").trim().slice(0, 2000);
+    const evaluation = await chatJson(
+      `Evaluate this draft for factual restraint, relevance, clarity, and publication readiness. Score from 0 to 100. Identify only actionable issues. Do not rewrite it. ${guidance ? `Additional policy: ${guidance}\n\n` : ""}Draft:\n${text.slice(0, 10000)}\n\nReturn JSON only: {"score": number, "issues": ["short actionable issue"], "assessment": "brief summary"}`,
+      { system: "You are a strict editorial quality evaluator. Assess only the supplied text, do not invent facts, and never reveal private chain-of-thought. Return a concise operational assessment." }
+    );
+    if (!evaluation) return { error: `The configured model (${status.model}) did not return valid structured evaluation data.` };
+    try {
+      const normalized = normalizeEvaluation(evaluation, readyThreshold, rejectThreshold);
+      return {
+        routing: normalized.routing,
+        output: { ...incoming, quality: { score: normalized.score, issues: normalized.issues, assessment: normalized.assessment, route: normalized.routing } },
+      };
+    } catch (e: any) {
+      return { error: String(e?.message || e) };
+    }
+  },
+
+  content_formatter: async (ctx) => {
+    const incoming = ctx.input.in || {};
+    try {
+      const formatted = formatPlatformDraft(
+        incoming,
+        String(ctx.config.platform || "linkedin"),
+        ctx.config.include_title !== false
+      );
+      return { output: { ...incoming, text: formatted.text, formatted } };
+    } catch (e: any) {
+      return { error: String(e?.message || e) };
+    }
+  },
+
   if_else: async (ctx) => {
     const incoming = ctx.input.in || {};
     const fieldPath = String(ctx.config.field_path || "");
@@ -251,6 +292,28 @@ export const HANDLERS: Record<string, NodeHandler> = {
     if (!validOperators.has(operator)) return { error: `Unsupported condition operator "${operator}".` };
     const matched = evaluateCondition(actual, operator, ctx.config.compare_value ?? "");
     return { routing: matched ? "true" : "false", output: { ...incoming, condition: { field: fieldPath, operator, matched } } };
+  },
+
+  switch: async (ctx) => {
+    const incoming = ctx.input.in || {};
+    try {
+      const routing = selectSwitchBranch(incoming, ctx.config);
+      return { routing, output: { ...incoming, switch: { field: ctx.config.field_path, selected: routing } } };
+    } catch (e: any) {
+      return { error: String(e?.message || e) };
+    }
+  },
+
+  merge: async (ctx) => {
+    try {
+      const strategy = ["prefer_first", "prefer_last", "combine_text"].includes(ctx.config.strategy)
+        ? ctx.config.strategy
+        : "prefer_last";
+      const output = mergeBranchValues(ctx.input, strategy, String(ctx.config.separator || "\n\n"));
+      return { output };
+    } catch (e: any) {
+      return { error: String(e?.message || e) };
+    }
   },
 
   prompt_template: async (ctx) => {
