@@ -15,9 +15,28 @@ export interface NormalizedPost {
 
 /** Extract a normalized post from a Telegram webhook update. */
 export function extractPost(update: any): NormalizedPost | null {
-  const msg = update?.channel_post || update?.edited_channel_post;
+  let msg = update?.channel_post || update?.edited_channel_post;
+  let origin: any = null;
+
+  // DM forwards: a user relays a channel post to the bot — attribute it to the
+  // origin channel so the (channel_id, message_id) dedupe matches the native path.
+  if (!msg && update?.message) {
+    const m = update.message;
+    const fo = m.forward_origin;
+    if (fo?.type === "channel" && fo.chat) {
+      origin = { chat: fo.chat, message_id: fo.message_id ?? m.message_id };
+      msg = m;
+    } else if (m.forward_from_chat && m.forward_from_message_id != null) {
+      // legacy Bot API fields
+      origin = { chat: m.forward_from_chat, message_id: m.forward_from_message_id };
+      msg = m;
+    } else {
+      return null; // plain DM or non-channel forward — nothing to ingest
+    }
+  }
   if (!msg) return null;
-  const chat = msg.chat || {};
+  const chat = (origin?.chat || msg.chat) || {};
+  const messageId: number = origin ? origin.message_id || 0 : msg.message_id || 0;
   let text: string = msg.text || msg.caption || "";
   const entities = msg.entities || msg.caption_entities || [];
 
@@ -45,14 +64,20 @@ export function extractPost(update: any): NormalizedPost | null {
   if (msg.video_note) media.push({ type: "video_note", file_id: msg.video_note.file_id, caption: "" });
 
   const username = chat.username ? String(chat.username).replace(/^@/, "") : null;
+  const chatId = String(chat.id ?? "");
+  // private channels have no username — t.me/c/<internal-id>/<msg> still resolves for members
+  const fallbackUrl =
+    chatId.startsWith("-100") && messageId
+      ? `https://t.me/c/${chatId.slice(4)}/${messageId}`
+      : null;
   return {
-    chat_id: String(chat.id),
+    chat_id: chatId,
     chat_title: chat.title || username || "Unknown channel",
     username,
-    message_id: msg.message_id || 0,
+    message_id: messageId,
     text,
     media: media.length ? media : null,
-    url: username ? `https://t.me/${username}/${msg.message_id}` : null,
+    url: username ? `https://t.me/${username}/${messageId}` : fallbackUrl,
   };
 }
 

@@ -142,3 +142,70 @@ test("generate respects platform selection", async () => {
   assert.ok(!("linkedin" in r));
   assert.ok(!("facebook" in r));
 });
+
+// ---------------------------------------------------------------- extractPost
+import { extractPost } from "../lib/telegram";
+
+test("extractPost maps a DM channel-forward to its origin", () => {
+  const p = extractPost({
+    message: {
+      message_id: 7,
+      chat: { id: 999888777, type: "private" },
+      text: "Hello world",
+      forward_origin: {
+        type: "channel",
+        chat: { id: -1001234567890, title: "AI News", username: "ai_news" },
+        message_id: 42,
+      },
+    },
+  });
+  assert.ok(p);
+  assert.equal(p!.chat_id, "-1001234567890");
+  assert.equal(p!.message_id, 42);
+  assert.equal(p!.chat_title, "AI News");
+  assert.equal(p!.url, "https://t.me/ai_news/42");
+});
+
+test("extractPost supports legacy forward_from_chat fields", () => {
+  const p = extractPost({
+    message: {
+      message_id: 9,
+      chat: { id: 111, type: "private" },
+      text: "x",
+      forward_from_chat: { id: -100999, title: "Legacy" },
+      forward_from_message_id: 5,
+    },
+  });
+  assert.ok(p);
+  assert.equal(p!.chat_id, "-100999");
+  assert.equal(p!.message_id, 5);
+  assert.equal(p!.url, "https://t.me/c/999/5"); // private channel fallback link
+});
+
+test("extractPost ignores plain DMs and non-channel forwards", () => {
+  assert.equal(extractPost({ message: { message_id: 1, chat: { id: 1, type: "private" }, text: "hi" } }), null);
+  assert.equal(
+    extractPost({
+      message: {
+        message_id: 2,
+        chat: { id: 1, type: "private" },
+        text: "hi",
+        forward_origin: { type: "user", sender_user: { id: 5 } },
+      },
+    }),
+    null
+  );
+});
+
+test("extractPost still handles native channel_post", () => {
+  const p = extractPost({
+    channel_post: {
+      message_id: 77,
+      chat: { id: -100555, title: "Native", username: "native" },
+      text: "post",
+    },
+  });
+  assert.ok(p);
+  assert.equal(p!.chat_id, "-100555");
+  assert.equal(p!.message_id, 77);
+});
