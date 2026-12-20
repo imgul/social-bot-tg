@@ -8,14 +8,28 @@ let currentPostId = null;
 let stagesCache = [];
 
 // ------------------------------------------------------------------ helpers
+const TOKEN_KEY = "sb_token";
+
+function getToken() {
+  try { return localStorage.getItem(TOKEN_KEY) || ""; } catch { return ""; }
+}
+function setToken(t) {
+  try { t ? localStorage.setItem(TOKEN_KEY, t) : localStorage.removeItem(TOKEN_KEY); } catch { /* private mode */ }
+}
+
 async function api(path, opts = {}) {
+  const headers = { "Content-Type": "application/json" };
+  const tok = getToken();
+  if (tok) headers["Authorization"] = "Bearer " + tok;
   const res = await fetch("/api" + path, {
-    headers: { "Content-Type": "application/json" },
+    headers,
     credentials: "same-origin",
     ...opts,
     body: opts.body ? JSON.stringify(opts.body) : undefined,
   });
   if (res.status === 401) {
+    // token/cookie expired or invalid — only then fall back to login
+    setToken("");
     showLogin();
     throw new Error("unauthorized");
   }
@@ -67,18 +81,24 @@ $("#login-form").addEventListener("submit", async e => {
   e.preventDefault();
   const err = $("#login-error");
   err.classList.add("hidden");
+  const btn = e.target.querySelector("button[type=submit]");
+  btn.disabled = true;
   try {
-    await api("/login", { method: "POST", body: { password: $("#login-password").value } });
+    const data = await api("/login", { method: "POST", body: { password: $("#login-password").value } });
+    if (data.token) setToken(data.token);
     showApp();
     route();
   } catch (ex) {
-    err.textContent = ex.message === "invalid password" ? "Invalid password" : ex.message;
+    err.textContent = ex.message === "invalid password" ? "Invalid password" : (ex.message === "unauthorized" ? "Invalid password" : ex.message);
     err.classList.remove("hidden");
+  } finally {
+    btn.disabled = false;
   }
 });
 
 $("#logout-btn").addEventListener("click", async () => {
-  await api("/logout", { method: "POST" });
+  setToken("");
+  try { await api("/logout", { method: "POST" }); } catch { /* already logged out */ }
   showLogin();
 });
 

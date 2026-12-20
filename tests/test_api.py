@@ -47,6 +47,27 @@ def test_login_and_stats(client):
     assert "top_categories" in s
 
 
+def test_header_token_auth(client):
+    """SPA sends the login token as a Bearer header (cookies may be blocked
+    in embedded previews). Header auth must work without any cookie."""
+    r = client.post("/api/login", json={"password": "admin"})
+    token = r.json()["token"]
+    client.cookies.clear()  # ensure NO cookie — header auth alone must work
+    r2 = client.get("/api/stats", headers={"Authorization": f"Bearer {token}"})
+    assert r2.status_code == 200, r2.text
+    # and me() must recognize it
+    r3 = client.get("/api/me", headers={"Authorization": f"Bearer {token}"})
+    assert r3.json()["authorized"] is True
+    # garbage token → 401
+    r4 = client.get("/api/stats", headers={"Authorization": "Bearer bogus"})
+    assert r4.status_code == 401
+    # X-Session-Token header works too
+    r5 = client.get("/api/me", headers={"X-Session-Token": token})
+    assert r5.json()["authorized"] is True
+    # restore cookie session for later tests
+    _login(client)
+
+
 def test_workflow_shape(client):
     _login(client)
     wf = client.get("/api/workflow").json()

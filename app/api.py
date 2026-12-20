@@ -72,8 +72,26 @@ def valid_session(token: str | None) -> bool:
         return False
 
 
+def _extract_token(request: Request) -> str | None:
+    """Session token from the Authorization header, X-Session header, or cookie.
+
+    Header-based auth is the primary path: previews embedded in an iframe are
+    subject to third-party cookie blocking (Chrome/Safari), which silently
+    drops Set-Cookie and would otherwise loop users back to the login page.
+    """
+    auth = request.headers.get("Authorization", "")
+    if auth.lower().startswith("bearer "):
+        tok = auth[7:].strip()
+        if tok:
+            return tok
+    tok = request.headers.get("X-Session-Token", "")
+    if tok:
+        return tok
+    return request.cookies.get(SESSION_COOKIE)
+
+
 def require_auth(request: Request) -> None:
-    if not valid_session(request.cookies.get(SESSION_COOKIE)):
+    if not valid_session(_extract_token(request)):
         raise HTTPException(status_code=401, detail="unauthorized")
 
 
@@ -153,11 +171,14 @@ def login(body: LoginIn, response: Response):
     if not hmac.compare_digest(body.password, settings.admin_password):
         # constant-ish time, generic error
         raise HTTPException(status_code=401, detail="invalid password")
+    token = issue_session()
     response.set_cookie(
-        SESSION_COOKIE, issue_session(), max_age=SESSION_TTL,
+        SESSION_COOKIE, token, max_age=SESSION_TTL,
         httponly=True, samesite="lax", path="/",
     )
-    return {"ok": True}
+    # token is also returned so the SPA can keep it in localStorage and send
+    # it as a header (works even when cookies are blocked in embedded frames)
+    return {"ok": True, "token": token}
 
 
 @router.post("/logout")
@@ -168,7 +189,7 @@ def logout(response: Response):
 
 @router.get("/me")
 def me(request: Request):
-    return {"authorized": valid_session(request.cookies.get(SESSION_COOKIE))}
+    return {"authorized": valid_session(_extract_token(request))}
 
 
 # --------------------------------------------------------------------------- #
