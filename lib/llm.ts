@@ -1,28 +1,98 @@
-/** OpenAI-compatible chat client with heuristic fallback. */
+/** OpenAI-compatible chat client with heuristic fallback.
+ *
+ * Config precedence: `llm_settings` row in the DB (set from the app's
+ * Model & API section) overlays the LLM_* environment variables.
+ * An empty/absent key anywhere means heuristic mode (chat returns null).
+ */
 
 import { config } from "./config";
+import { getSetting } from "./db";
+
+export type LlmCfg = {
+  baseUrl: string;
+  apiKey: string;
+  model: string;
+  temperature: number;
+};
+
+/** Pure resolution: settings overlay env. Exported for unit tests. */
+export function resolveLlmConfig(settings: any): LlmCfg | null {
+  const s = settings && typeof settings === "object" ? settings : {};
+  const hasSettings = Boolean(s.api_key || s.base_url || s.model);
+  const baseUrl = (
+    (hasSettings && s.base_url ? String(s.base_url) : "") ||
+    config.llmBaseUrl
+  ).replace(/\/+$/, "");
+  const apiKey = (hasSettings && s.api_key ? String(s.api_key) : "") || config.llmApiKey;
+  const model = (hasSettings && s.model ? String(s.model) : "") || config.llmModel;
+  const temperature =
+    typeof s.temperature === "number" && s.temperature >= 0 && s.temperature <= 2
+      ? s.temperature
+      : 0.4;
+  if (!apiKey) return null;
+  return { baseUrl, apiKey, model, temperature };
+}
+
+let cache: { cfg: LlmCfg | null; at: number } | null = null;
+const CACHE_MS = 30_000;
+
+export async function getLlmConfig(): Promise<LlmCfg | null> {
+  if (cache && Date.now() - cache.at < CACHE_MS) return cache.cfg;
+  let settings: any = null;
+  try {
+    settings = await getSetting<any>("llm_settings", null);
+  } catch {
+    settings = null;
+  }
+  const cfg = resolveLlmConfig(settings);
+  cache = { cfg, at: Date.now() };
+  return cfg;
+}
+
+/** Call after saving llm_settings so the next chat() sees it. */
+export function invalidateLlmConfig(): void {
+  cache = null;
+}
+
+export async function llmStatus(): Promise<{
+  available: boolean;
+  model: string | null;
+  source: "settings" | "env" | "none";
+}> {
+  let settings: any = null;
+  try {
+    settings = await getSetting<any>("llm_settings", null);
+  } catch {
+    settings = null;
+  }
+  const cfg = resolveLlmConfig(settings);
+  if (!cfg) return { available: false, model: null, source: "none" };
+  const source = settings?.api_key ? "settings" : config.llmApiKey ? "env" : "settings";
+  return { available: true, model: cfg.model, source };
+}
 
 export async function chat(
   prompt: string,
   opts: { system?: string; jsonMode?: boolean; temperature?: number; maxTokens?: number } = {}
 ): Promise<string | null> {
-  if (!config.llmAvailable) return null;
+  const cfg = await getLlmConfig();
+  if (!cfg) return null;
   const messages: any[] = [];
   if (opts.system) messages.push({ role: "system", content: opts.system });
   messages.push({ role: "user", content: prompt });
   const payload: any = {
-    model: config.llmModel,
+    model: cfg.model,
     messages,
-    temperature: opts.temperature ?? 0.4,
+    temperature: opts.temperature ?? cfg.temperature,
     max_tokens: opts.maxTokens ?? 2000,
   };
   if (opts.jsonMode) payload.response_format = { type: "json_object" };
   try {
-    const res = await fetch(`${config.llmBaseUrl}/chat/completions`, {
+    const res = await fetch(`${cfg.baseUrl}/chat/completions`, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
-        Authorization: `Bearer ${config.llmApiKey}`,
+        Authorization: `Bearer ${cfg.apiKey}`,
       },
       body: JSON.stringify(payload),
       signal: AbortSignal.timeout(90_000),
@@ -32,6 +102,58 @@ export async function chat(
     return data?.choices?.[0]?.message?.content ?? null;
   } catch {
     return null;
+  }
+}
+
+/** Round-trip a tiny prompt through the given (or saved) config. */
+export async function testLlm(draft?: Partial<LlmCfg>): Promise<{
+  ok: boolean;
+  model?: string;
+  latencyMs?: number;
+  error?: string;
+}> {
+  let base: LlmCfg | null;
+  if (draft && (draft.apiKey || draft.baseUrl || draft.model)) {
+    base = resolveLlmConfig({
+      api_key: draft.apiKey,
+      base_url: draft.baseUrl,
+      model: draft.model,
+      temperature: draft.temperature,
+    });
+  } else {
+    base = await getLlmConfig();
+  }
+  if (!base) return { ok: false, error: "No API key configured — save a key first." };
+  const started = Date.now();
+  try {
+    const res = await fetch(`${base.baseUrl}/chat/completions`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${base.apiKey}`,
+      },
+      body: JSON.stringify({
+        model: base.model,
+        messages: [{ role: "user", content: "Reply with the single word: pong" }],
+        max_tokens: 10,
+        temperature: 0,
+      }),
+      signal: AbortSignal.timeout(20_000),
+    });
+    const latencyMs = Date.now() - started;
+    const data = await res.json().catch(() => null);
+    if (!res.ok || !data?.ok) {
+      return {
+        ok: false,
+        error:
+          data?.error?.message ||
+          data?.description ||
+          `HTTP ${res.status} from ${base.baseUrl}`,
+      };
+    }
+    return { ok: true, model: data.model || base.model, latencyMs };
+  } catch (e: any) {
+    return { ok: false, error: e?.message || "Network error reaching the API" };
   }
 }
 

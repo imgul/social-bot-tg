@@ -229,3 +229,36 @@ test("webhookSecret only accepts Telegram-safe secret formats", () => {
     else delete process.env.TELEGRAM_WEBHOOK_SECRET;
   }
 });
+
+// ---------------------------------------------------------------- resolveLlmConfig
+import { resolveLlmConfig } from "../lib/llm";
+
+test("resolveLlmConfig: no key anywhere means heuristic mode", () => {
+  // assumes LLM_API_KEY is unset in the test environment (heuristic CI)
+  if (process.env.LLM_API_KEY) return;
+  assert.equal(resolveLlmConfig(null), null);
+  assert.equal(resolveLlmConfig({}), null);
+  assert.equal(resolveLlmConfig({ model: "only-a-model" }), null);
+});
+
+test("resolveLlmConfig: settings overlay and normalize", () => {
+  if (process.env.LLM_API_KEY) return;
+  const cfg = resolveLlmConfig({
+    api_key: "sk-test",
+    base_url: "https://example.com/v1/",
+    model: "my-model",
+    temperature: 0.7,
+  });
+  assert.ok(cfg);
+  assert.equal(cfg!.apiKey, "sk-test");
+  assert.equal(cfg!.baseUrl, "https://example.com/v1"); // trailing slash trimmed
+  assert.equal(cfg!.model, "my-model");
+  assert.equal(cfg!.temperature, 0.7);
+});
+
+test("resolveLlmConfig: invalid temperature falls back to default", () => {
+  if (process.env.LLM_API_KEY) return;
+  const cfg = resolveLlmConfig({ api_key: "k", temperature: 9 });
+  assert.ok(cfg);
+  assert.equal(cfg!.temperature, 0.4);
+});

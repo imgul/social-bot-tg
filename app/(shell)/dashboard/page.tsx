@@ -18,7 +18,7 @@ type Stats = {
   channels: number;
   top_categories: { name: string; count: number }[];
   recent: { id: number; title: string; channel: string; status: string; created_at: string }[];
-  llm_available: boolean;
+  llm: { available: boolean; model: string | null; source: string };
   telegram_connected: boolean;
 };
 
