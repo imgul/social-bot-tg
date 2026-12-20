@@ -1,16 +1,18 @@
 "use client";
 
 import { Suspense, useCallback, useEffect, useState } from "react";
-import { useSearchParams } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { toast } from "sonner";
+import { AlertTriangle, Radio, Tag } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent } from "@/components/ui/card";
+import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Separator } from "@/components/ui/separator";
 import { StatusBadge } from "@/components/status-badge";
-import { api, copyText, timeAgo } from "@/lib/client";
+import { DetailSkeleton, ErrorState, ListSkeleton } from "@/components/async-state";
+import { api, copyText, timeAgo, UnauthorizedError } from "@/lib/client";
 import { cn } from "@/lib/utils";
 
 type ListItem = {
@@ -46,52 +48,85 @@ type Detail = {
 
 const PLATS = ["blog", "x", "linkedin", "whatsapp", "instagram", "facebook"] as const;
 const PLAT_LABEL: Record<string, string> = {
-  blog: "📝 Blog", x: "𝕏 X / Twitter", linkedin: "💼 LinkedIn",
-  whatsapp: "💬 WhatsApp", instagram: "📸 Instagram", facebook: "👤 Facebook",
+  blog: "Blog", x: "X / Twitter", linkedin: "LinkedIn",
+  whatsapp: "WhatsApp", instagram: "Instagram", facebook: "Facebook",
 };
+
+const SECTION_LABEL = "text-[11px] font-medium uppercase tracking-wider text-muted-foreground";
 
 export default function InboxPage() {
   return (
-    <Suspense fallback={<div className="text-muted-foreground">Loading…</div>}>
+    <Suspense
+      fallback={
+        <div className="grid lg:grid-cols-[340px_1fr] gap-4">
+          <ListSkeleton rows={7} />
+          <div className="rounded-xl border bg-card">
+            <DetailSkeleton />
+          </div>
+        </div>
+      }
+    >
       <Inbox />
     </Suspense>
   );
 }
 
 function Inbox() {
+  const router = useRouter();
   const searchParams = useSearchParams();
   const initialPost = searchParams.get("post");
 
-  const [items, setItems] = useState<ListItem[]>([]);
+  const [items, setItems] = useState<ListItem[] | null>(null);
+  const [listError, setListError] = useState<string | null>(null);
   const [status, setStatus] = useState("");
   const [query, setQuery] = useState("");
+  const [debouncedQuery, setDebouncedQuery] = useState("");
   const [selected, setSelected] = useState<number | null>(initialPost ? Number(initialPost) : null);
   const [detail, setDetail] = useState<Detail | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
+  const [detailError, setDetailError] = useState<string | null>(null);
+
+  // Search as you type, but don't hit the API on every keystroke.
+  useEffect(() => {
+    const t = setTimeout(() => setDebouncedQuery(query.trim()), 250);
+    return () => clearTimeout(t);
+  }, [query]);
 
   const loadList = useCallback(async () => {
     try {
       const params = new URLSearchParams();
-      if (status) params.set("status", status);
-      if (query) params.set("q", query);
+      if (status && status !== "all") params.set("status", status);
+      if (debouncedQuery) params.set("q", debouncedQuery);
       params.set("limit", "60");
       const data = await api<{ items: ListItem[] }>(`/posts?${params}`);
       setItems(data.items);
-    } catch {
-      /* ignore */
+      setListError(null);
+    } catch (ex: any) {
+      if (ex instanceof UnauthorizedError) {
+        router.replace("/login");
+        return;
+      }
+      // Only replace the list with an error when we have nothing to show;
+      // background refresh failures keep the current view.
+      setListError(ex?.message || "The server returned an error.");
     }
-  }, [status, query]);
+  }, [status, debouncedQuery, router]);
 
   const loadDetail = useCallback(async (id: number) => {
     setDetailLoading(true);
+    setDetailError(null);
     try {
       setDetail(await api<Detail>(`/posts/${id}`));
     } catch (ex: any) {
-      toast.error(ex.message);
+      if (ex instanceof UnauthorizedError) {
+        router.replace("/login");
+        return;
+      }
+      setDetailError(ex?.message || "The server returned an error.");
     } finally {
       setDetailLoading(false);
     }
-  }, []);
+  }, [router]);
 
   useEffect(() => {
     loadList();
@@ -112,17 +147,25 @@ function Inbox() {
         );
         const sent = r.results.filter((x) => x.status === "sent").length;
         const dry = r.results.filter((x) => x.dry_run).length;
-        toast.success(`Published to ${sent} platform${sent !== 1 ? "s" : ""}${dry ? ` (${dry} dry-run)` : ""}`);
+        toast.success(
+          sent > 0
+            ? `Published to ${sent} platform${sent !== 1 ? "s" : ""}${dry ? ` (${dry} dry-run)` : ""}`
+            : "Nothing published — connect a social account first"
+        );
       } else if (act === "reprocess") {
         await api(`/posts/${selected}/reprocess`, { method: "POST" });
-        toast.success("Re-processed ✓");
+        toast.success("Post re-processed");
       } else {
         await api(`/posts/${selected}/${act}`, { method: "POST" });
-        toast.success(act === "approve" ? "Approved ✓" : "Rejected");
+        toast.success(act === "approve" ? "Post approved" : "Post rejected");
       }
       await Promise.all([loadDetail(selected), loadList()]);
     } catch (ex: any) {
-      toast.error(ex.message);
+      toast.error(
+        ex instanceof UnauthorizedError
+          ? "Your session expired. Sign in again."
+          : `Couldn't ${act === "reprocess" ? "re-run" : act}: ${ex.message}`
+      );
     }
   }
 
@@ -136,22 +179,32 @@ function Inbox() {
       key === "blog" ? (typeof gen.blog === "object" ? gen.blog.content_md || JSON.stringify(gen.blog, null, 2) : gen.blog || "") :
       Array.isArray(gen[key]) ? gen[key].join("\n\n—\n\n") :
       gen[key] || "";
-    copyText(String(text)).then(() => toast.success("Copied ✓"));
+    copyText(String(text)).then(() => toast.success("Copied to clipboard"));
   }
+
+  const filtered = !!(status || debouncedQuery);
+  const showListError = listError && items === null;
+  const showEmptyList = items !== null && items.length === 0;
 
   return (
     <div className="space-y-5">
       <div className="flex items-center justify-between gap-4 flex-wrap">
-        <h1 className="text-2xl font-bold">Inbox</h1>
+        <div>
+          <h1 className="text-2xl font-bold">Inbox</h1>
+          <p className="text-sm text-muted-foreground mt-1">
+            Review what the pipeline produced, then approve, publish, or reject.
+          </p>
+        </div>
         <div className="flex gap-2.5">
           <Input
             placeholder="Search posts…"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             className="w-56"
+            aria-label="Search posts"
           />
           <Select value={status} onValueChange={setStatus}>
-            <SelectTrigger className="w-48">
+            <SelectTrigger className="w-48" aria-label="Filter by status">
               <SelectValue placeholder="All statuses" />
             </SelectTrigger>
             <SelectContent>
@@ -168,38 +221,87 @@ function Inbox() {
 
       <div className="grid lg:grid-cols-[340px_1fr] gap-4 items-start">
         <div className="space-y-2 max-h-[75vh] overflow-y-auto pr-1">
-          {items.length === 0 && (
-            <Card className="p-8 text-center text-muted-foreground text-sm">No posts match.</Card>
+          {showListError && (
+            <ErrorState what="posts" error={listError} onRetry={loadList} />
           )}
-          {items.map((p) => (
+          {items === null && !showListError && <ListSkeleton rows={7} />}
+          {showEmptyList && (
+            <Card className="p-8 text-center">
+              <p className="text-sm font-medium">
+                {filtered ? "No posts match these filters" : "No posts yet"}
+              </p>
+              <p className="mt-1 text-xs text-muted-foreground">
+                {filtered
+                  ? "Try a different search or status — or clear the filters to see everything."
+                  : "Simulate a channel post from the dashboard, or connect a Telegram channel to start the pipeline."}
+              </p>
+              {filtered && (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  className="mt-4"
+                  onClick={() => {
+                    setQuery("");
+                    setStatus("");
+                  }}
+                >
+                  Clear filters
+                </Button>
+              )}
+            </Card>
+          )}
+          {(items || []).map((p) => (
             <button
               key={p.id}
               onClick={() => setSelected(p.id)}
               className={cn(
-                "w-full text-left rounded-xl border bg-card px-3.5 py-3 transition-colors",
+                "row-hover w-full text-left rounded-xl border bg-card px-3.5 py-3 transition-colors focus-visible:outline-none focus-visible:ring-1 ring-ring",
                 selected === p.id ? "border-primary bg-secondary/60" : "hover:border-primary/60"
               )}
             >
               <div className="flex items-center justify-between gap-2 mb-1">
-                <span className="text-sm font-semibold truncate">{p.title}</span>
+                <span className="text-sm font-medium truncate">{p.title}</span>
                 <StatusBadge status={p.status} />
               </div>
               <div className="flex gap-2 text-xs text-muted-foreground">
-                <span className="truncate">📡 {p.channel}</span>
-                {p.category && <span className="truncate">🏷 {p.category}</span>}
+                <span className="flex items-center gap-1 truncate">
+                  <Radio className="size-3 shrink-0" aria-hidden />
+                  {p.channel}
+                </span>
+                {p.category && (
+                  <span className="flex items-center gap-1 truncate">
+                    <Tag className="size-3 shrink-0" aria-hidden />
+                    {p.category}
+                  </span>
+                )}
                 <span className="ml-auto shrink-0">{timeAgo(p.created_at)}</span>
               </div>
             </button>
           ))}
         </div>
 
-        <div className="max-h-[75vh] overflow-y-auto rounded-xl border bg-card p-5">
-          {!detail && (
-            <div className="text-center text-muted-foreground py-24">Select a post to review →</div>
+        <div
+          className={cn(
+            "max-h-[75vh] overflow-y-auto rounded-xl border bg-card p-5 transition-opacity",
+            detailLoading && detail ? "opacity-60" : ""
           )}
-          {detail && detailLoading && !detail.id ? (
-            <div className="text-center text-muted-foreground py-24">Loading…</div>
-          ) : detail && <DetailPane detail={detail} onAction={action} onCopy={copy} />}
+        >
+          {!detail && detailLoading && <DetailSkeleton />}
+          {!detail && !detailLoading && detailError && (
+            <ErrorState what="this post" error={detailError} onRetry={() => selected != null && loadDetail(selected)} className="border-0" />
+          )}
+          {!detail && !detailLoading && !detailError && (
+            <div className="text-center py-24">
+              <p className="text-sm font-medium">Select a post to review</p>
+              <p className="mt-1 text-xs text-muted-foreground">
+                Pick anything from the queue on the left — search and status filters are above it.
+              </p>
+            </div>
+          )}
+          {detail && detailError && (
+            <ErrorState what="this post" error={detailError} onRetry={() => loadDetail(detail.id)} className="mb-4" />
+          )}
+          {detail && <DetailPane detail={detail} onAction={action} onCopy={copy} />}
         </div>
       </div>
     </div>
@@ -210,10 +312,13 @@ function Section({ title, onCopy, children, mono }: { title: string; onCopy?: ()
   return (
     <div className="mb-4">
       <div className="flex justify-between items-center mb-1.5">
-        <span className="text-[11px] font-extrabold uppercase tracking-wider text-primary">{title}</span>
+        <span className={SECTION_LABEL}>{title}</span>
         {onCopy && (
-          <button onClick={onCopy} className="text-xs text-muted-foreground hover:text-primary">
-            copy
+          <button
+            onClick={onCopy}
+            className="text-xs text-muted-foreground hover:text-foreground transition-colors focus-visible:outline-none focus-visible:ring-1 ring-ring rounded"
+          >
+            Copy
           </button>
         )}
       </div>
@@ -252,24 +357,27 @@ function DetailPane({
         <StatusBadge status={p.status} />
       </div>
       <div className="flex gap-3 text-xs text-muted-foreground mt-1.5 mb-4 flex-wrap">
-        <span>
-          📡 {p.channel?.title || "?"}
+        <span className="flex items-center gap-1">
+          <Radio className="size-3" aria-hidden />
+          {p.channel?.title || "?"}
           {p.channel?.username ? ` (@${p.channel.username})` : ""}
         </span>
-        <span>
-          🌐 {p.source_language || "?"} → {p.target_language || "en"}
-        </span>
+        <span>{p.source_language || "?"} → {p.target_language || "en"}</span>
         {p.telegram_url && (
           <a href={p.telegram_url} target="_blank" rel="noopener" className="text-primary hover:underline">
-            view on Telegram ↗
+            View on Telegram
           </a>
         )}
         <span>{timeAgo(p.created_at)}</span>
       </div>
 
       {p.error && (
-        <div className="border-l-2 border-destructive bg-destructive/10 px-3.5 py-2.5 rounded-r-lg text-sm mb-3.5">
-          ⚠️ {p.error}
+        <div
+          role="alert"
+          className="flex items-start gap-2 border-l-2 border-destructive bg-destructive/10 px-3.5 py-2.5 rounded-r-lg text-sm mb-3.5"
+        >
+          <AlertTriangle className="size-4 shrink-0 mt-0.5 text-destructive" aria-hidden />
+          <span>{p.error}</span>
         </div>
       )}
       {verdict && (
@@ -279,7 +387,7 @@ function DetailPane({
             verdict.keep === false ? "border-destructive" : "border-emerald-500"
           )}
         >
-          {verdict.keep === false ? "🚫 Filtered out" : "✅ Passed filter"} — {verdict.reason}{" "}
+          {verdict.keep === false ? "Filtered out" : "Passed filter"} — {verdict.reason}{" "}
           {verdict.score != null && `(score ${verdict.score})`}{" "}
           <span className="text-muted-foreground">· {verdict.engine}</span>
         </div>
@@ -287,21 +395,19 @@ function DetailPane({
 
       <div className="flex gap-2 flex-wrap mb-5">
         {p.status === "ready" && (
-          <Button size="sm" onClick={() => onAction("approve")}>✅ Approve</Button>
+          <Button size="sm" onClick={() => onAction("approve")}>Approve</Button>
         )}
         {p.status === "approved" && (
-          <Button size="sm" onClick={() => onAction("publish")}>🚀 Publish</Button>
+          <Button size="sm" onClick={() => onAction("publish")}>Publish</Button>
         )}
         {p.status !== "filtered" && p.status !== "published" && (
-          <Button size="sm" variant="outline" onClick={() => onAction("reject")}>🗑 Reject</Button>
+          <Button size="sm" variant="outline" onClick={() => onAction("reject")}>Reject</Button>
         )}
-        <Button size="sm" variant="outline" onClick={() => onAction("reprocess")}>🔁 Re-run pipeline</Button>
+        <Button size="sm" variant="outline" onClick={() => onAction("reprocess")}>Re-run pipeline</Button>
       </div>
 
       <div className="mb-4">
-        <div className="text-[11px] font-extrabold uppercase tracking-wider text-primary mb-1.5">
-          Category & tags
-        </div>
+        <div className={cn(SECTION_LABEL, "mb-1.5")}>Category &amp; tags</div>
         <div>
           {p.category ? (
             <Badge variant="outline" className="bg-primary/15 text-primary border-transparent mr-1">
@@ -309,7 +415,7 @@ function DetailPane({
               {p.category_confidence != null && ` · ${Math.round(p.category_confidence * 100)}%`}
             </Badge>
           ) : (
-            <span className="text-xs text-muted-foreground">uncategorized</span>
+            <span className="text-xs text-muted-foreground">Uncategorized</span>
           )}
           {(p.tags || []).map((t) => (
             <Badge key={t} variant="secondary" className="mr-1 mt-1">
@@ -334,23 +440,22 @@ function DetailPane({
       {hasGen ? (
         <>
           {blogText && (
-            <Section title="📝 Blog post" onCopy={() => onCopy("blog")} mono>
+            <Section title="Blog post" onCopy={() => onCopy("blog")} mono>
               {blogText}
             </Section>
           )}
           <div className="mb-4">
-            <div className="text-[11px] font-extrabold uppercase tracking-wider text-primary mb-1.5">
-              Social posts
-            </div>
+            <div className={cn(SECTION_LABEL, "mb-1.5")}>Social posts</div>
             <div className="grid md:grid-cols-2 gap-2.5">
               {PLATS.filter((pl) => pl !== "blog" && gen[pl]).map((pl) => (
                 <div key={pl} className="bg-secondary/60 border rounded-lg p-3.5">
                   <div className="flex justify-between items-center mb-1.5">
-                    <span className="text-[11px] font-extrabold uppercase tracking-wider text-primary">
-                      {PLAT_LABEL[pl]}
-                    </span>
-                    <button onClick={() => onCopy(pl)} className="text-xs text-muted-foreground hover:text-primary">
-                      copy
+                    <span className={SECTION_LABEL}>{PLAT_LABEL[pl]}</span>
+                    <button
+                      onClick={() => onCopy(pl)}
+                      className="text-xs text-muted-foreground hover:text-foreground transition-colors focus-visible:outline-none focus-visible:ring-1 ring-ring rounded"
+                    >
+                      Copy
                     </button>
                   </div>
                   <div className="text-sm whitespace-pre-wrap max-h-44 overflow-y-auto">
@@ -362,20 +467,20 @@ function DetailPane({
           </div>
         </>
       ) : (
-        <p className="text-sm text-muted-foreground mb-4">No generated content yet.</p>
+        <p className="text-sm text-muted-foreground mb-4">
+          No generated content yet — run the pipeline again if this looks stuck.
+        </p>
       )}
 
       {p.deliveries?.length > 0 && (
         <>
           <Separator className="my-4" />
-          <div className="text-[11px] font-extrabold uppercase tracking-wider text-primary mb-2">
-            Delivery log
-          </div>
+          <div className={cn(SECTION_LABEL, "mb-2")}>Delivery log</div>
           <div className="space-y-2">
             {p.deliveries.map((d) => (
               <div key={d.id} className="bg-secondary/60 border rounded-lg px-3.5 py-2.5">
                 <div className="flex items-center gap-2 text-sm">
-                  <span className="font-semibold">{d.platform}</span>
+                  <span className="font-medium">{d.platform}</span>
                   <StatusBadge status={d.status} />
                   {d.error && <span className="text-destructive text-xs truncate">{d.error.slice(0, 120)}</span>}
                 </div>

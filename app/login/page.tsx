@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
+import { Bot } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { api, setToken, UnauthorizedError } from "@/lib/client";
@@ -42,8 +43,8 @@ export default function LoginPage() {
   return (
     <div className="min-h-screen flex items-center justify-center bg-background [background:radial-gradient(ellipse_at_20%_10%,hsl(213_33%_16%),hsl(215_40%_9%)_60%)]">
       <div className="w-[360px] rounded-2xl border bg-card p-9 shadow-2xl text-center">
-        <div className="text-5xl mb-2">🤖</div>
-        <h1 className="text-2xl font-bold">SocialBot</h1>
+        <Bot className="size-9 mx-auto mb-2 text-primary" aria-hidden />
+        <h1 className="text-2xl font-bold tracking-tight">SocialBot</h1>
         <p className="text-sm text-muted-foreground mb-5">Telegram content pipeline · Admin</p>
         <form onSubmit={submit} className="space-y-3">
           <Input

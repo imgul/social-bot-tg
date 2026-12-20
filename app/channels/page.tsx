@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { toast } from "sonner";
+import { Radio } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import {
@@ -15,7 +16,8 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
-import { api } from "@/lib/client";
+import { ErrorState, ListSkeleton } from "@/components/async-state";
+import { api, UnauthorizedError } from "@/lib/client";
 
 type Channel = {
   id: number;
@@ -29,30 +31,51 @@ type Channel = {
 };
 
 export default function ChannelsPage() {
-  const [rows, setRows] = useState<Channel[]>([]);
+  const [rows, setRows] = useState<Channel[] | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [editing, setEditing] = useState<Channel | "new" | null>(null);
 
-  const load = useCallback(() => {
-    api<Channel[]>("/channels").then(setRows).catch((e) => toast.error(e.message));
-  }, []);
-  useEffect(load, [load]);
-
-  async function del(id: number) {
-    if (!confirm("Delete this channel and all its posts?")) return;
+  const load = useCallback(async () => {
     try {
-      await api(`/channels/${id}`, { method: "DELETE" });
-      toast.success("Deleted");
+      setRows(await api<Channel[]>("/channels"));
+      setLoadError(null);
+    } catch (ex: any) {
+      if (ex instanceof UnauthorizedError) {
+        window.location.href = "/login";
+        return;
+      }
+      setLoadError(ex?.message || "The server returned an error.");
+    }
+  }, []);
+  useEffect(() => {
+    load();
+  }, [load]);
+
+  async function del(c: Channel) {
+    const name = c.username ? `@${c.username}` : c.title;
+    if (!confirm(`Delete ${name} and all its posts? This can't be undone.`)) return;
+    try {
+      await api(`/channels/${c.id}`, { method: "DELETE" });
+      toast.success(`Deleted ${name}`);
       load();
     } catch (ex: any) {
-      toast.error(ex.message);
+      toast.error(`Couldn't delete the channel: ${ex.message}`);
     }
   }
 
+  const showError = loadError && rows === null;
+  const showEmpty = rows !== null && rows.length === 0;
+
   return (
     <div className="space-y-5">
-      <div className="flex items-center justify-between">
-        <h1 className="text-2xl font-bold">Channels</h1>
-        <Button onClick={() => setEditing("new")}>+ Add channel</Button>
+      <div className="flex items-center justify-between gap-4 flex-wrap">
+        <div>
+          <h1 className="text-2xl font-bold">Channels</h1>
+          <p className="text-sm text-muted-foreground mt-1">
+            Telegram channels feeding the pipeline.
+          </p>
+        </div>
+        <Button onClick={() => setEditing("new")}>Add channel</Button>
       </div>
 
       <Card className="p-4 text-sm text-muted-foreground leading-relaxed border-primary/30">
@@ -65,19 +88,39 @@ export default function ChannelsPage() {
       </Card>
 
       <div className="space-y-2.5">
-        {rows.length === 0 && (
-          <Card className="p-8 text-center text-muted-foreground text-sm">
-            No channels yet — add one or let the bot auto-register channels it&apos;s added to.
+        {showError && <ErrorState what="channels" error={loadError} onRetry={load} />}
+        {rows === null && !showError && <ListSkeleton rows={4} />}
+        {showEmpty && (
+          <Card className="p-8 text-center">
+            <p className="text-sm font-medium">No channels yet</p>
+            <p className="mt-1 text-xs text-muted-foreground">
+              Add one manually, or let the bot auto-register channels it&apos;s added to on Telegram.
+            </p>
+            <Button variant="outline" size="sm" className="mt-4" onClick={() => setEditing("new")}>
+              Add channel
+            </Button>
           </Card>
         )}
-        {rows.map((c) => (
-          <div key={c.id} className="flex items-center gap-4 rounded-xl border bg-card px-5 py-4">
+        {(rows || []).map((c) => (
+          <div
+            key={c.id}
+            className="row-hover flex items-center gap-4 rounded-xl border bg-card px-5 py-4 transition-colors"
+          >
             <div className="flex-1 min-w-0">
-              <div className="font-semibold">
-                {c.enabled ? "📡" : "⏸"} {c.title}{" "}
-                {c.username && <span className="text-muted-foreground font-normal">@{c.username}</span>}
+              <div className="flex items-center gap-2 font-medium">
+                <span
+                  className={`size-2 rounded-full shrink-0 ${c.enabled ? "bg-emerald-400" : "bg-muted-foreground/50"}`}
+                  aria-hidden
+                />
+                {c.title}
+                {c.username && (
+                  <span className="text-muted-foreground font-normal">@{c.username}</span>
+                )}
+                {!c.enabled && (
+                  <span className="text-[11px] uppercase tracking-wider text-muted-foreground">Paused</span>
+                )}
               </div>
-              <div className="text-xs text-muted-foreground truncate">
+              <div className="text-xs text-muted-foreground truncate mt-0.5">
                 {c.description || c.chat_id} · {c.post_count} posts · lang: {c.default_language}
               </div>
             </div>
@@ -85,7 +128,7 @@ export default function ChannelsPage() {
               <Button size="sm" variant="outline" onClick={() => setEditing(c)}>
                 Edit
               </Button>
-              <Button size="sm" variant="destructive" onClick={() => del(c.id)}>
+              <Button size="sm" variant="destructive" onClick={() => del(c)}>
                 Delete
               </Button>
             </div>
@@ -125,7 +168,7 @@ function ChannelDialog({
   const [busy, setBusy] = useState(false);
 
   async function save() {
-    if (!chatId.trim()) return toast.error("Chat ID required");
+    if (!chatId.trim()) return toast.error("Enter the channel's chat ID");
     setBusy(true);
     try {
       const body = {
@@ -138,10 +181,10 @@ function ChannelDialog({
       };
       if (channel) await api(`/channels/${channel.id}`, { method: "PATCH", body });
       else await api("/channels", { method: "POST", body });
-      toast.success("Saved ✓");
+      toast.success(channel ? "Channel saved" : "Channel added");
       onSaved();
     } catch (ex: any) {
-      toast.error(ex.message);
+      toast.error(`Couldn't save the channel: ${ex.message}`);
     } finally {
       setBusy(false);
     }
@@ -151,7 +194,7 @@ function ChannelDialog({
     <Dialog open onOpenChange={(o) => !o && onClose()}>
       <DialogContent>
         <DialogHeader>
-          <DialogTitle>{channel ? `Edit @${channel.username || channel.title}` : "Add channel"}</DialogTitle>
+          <DialogTitle>{channel ? `Edit ${channel.username ? `@${channel.username}` : channel.title}` : "Add channel"}</DialogTitle>
         </DialogHeader>
         <div className="space-y-3.5">
           <div>
@@ -179,9 +222,10 @@ function ChannelDialog({
           <div>
             <Label>Default language</Label>
             <select
-              className="mt-1.5 w-full h-9 rounded-md border border-input bg-background px-3 text-sm"
+              className="mt-1.5 w-full h-9 rounded-md border border-input bg-background px-3 text-sm focus-visible:outline-none focus-visible:ring-1 ring-ring"
               value={lang}
               onChange={(e) => setLang(e.target.value)}
+              aria-label="Default language"
             >
               {["auto", "en", "fa", "ar", "ru", "es", "de", "zh", "hi"].map((l) => (
                 <option key={l}>{l}</option>
@@ -194,7 +238,7 @@ function ChannelDialog({
         </div>
         <DialogFooter>
           <Button variant="outline" onClick={onClose}>Cancel</Button>
-          <Button onClick={save} disabled={busy}>Save</Button>
+          <Button onClick={save} disabled={busy}>{busy ? "Saving…" : "Save"}</Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>

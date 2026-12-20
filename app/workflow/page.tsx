@@ -2,13 +2,15 @@
 
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
+import { ChevronDown } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
-import { api } from "@/lib/client";
+import { ErrorState, FormSkeleton } from "@/components/async-state";
+import { api, UnauthorizedError } from "@/lib/client";
 import { cn } from "@/lib/utils";
 
 type Stage = {
@@ -29,17 +31,49 @@ type Workflow = {
 };
 
 const PLATS = ["blog", "x", "linkedin", "whatsapp", "instagram", "facebook"];
+const PLAT_LABEL: Record<string, string> = {
+  blog: "Blog", x: "X / Twitter", linkedin: "LinkedIn",
+  whatsapp: "WhatsApp", instagram: "Instagram", facebook: "Facebook",
+};
+
+const SECTION_LABEL = "text-[11px] font-medium uppercase tracking-wider text-muted-foreground";
 
 export default function WorkflowPage() {
   const [wf, setWf] = useState<Workflow | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [expanded, setExpanded] = useState<number | null>(null);
   const [dirty, setDirty] = useState(false);
+  const [saving, setSaving] = useState(false);
+
+  async function load() {
+    try {
+      setWf(await api<Workflow>("/workflow"));
+      setLoadError(null);
+    } catch (ex: any) {
+      if (ex instanceof UnauthorizedError) {
+        window.location.href = "/login";
+        return;
+      }
+      setLoadError(ex?.message || "The server returned an error.");
+    }
+  }
 
   useEffect(() => {
-    api<Workflow>("/workflow").then(setWf).catch((e) => toast.error(e.message));
+    load();
   }, []);
 
-  if (!wf) return <div className="text-muted-foreground">Loading…</div>;
+  if (!wf) {
+    return (
+      <div className="space-y-5">
+        <PageHeader dirty={false} onSave={null} saving={false} />
+        {loadError ? (
+          <ErrorState what="the workflow" error={loadError} onRetry={load} />
+        ) : (
+          <FormSkeleton fields={6} />
+        )}
+      </div>
+    );
+  }
 
   function patch(mut: (w: Workflow) => void) {
     setWf((prev) => {
@@ -53,6 +87,7 @@ export default function WorkflowPage() {
 
   async function save() {
     if (!wf) return;
+    setSaving(true);
     try {
       await api("/workflow", {
         method: "PUT",
@@ -68,22 +103,25 @@ export default function WorkflowPage() {
         },
       });
       setDirty(false);
-      toast.success("Workflow saved ✓");
+      toast.success("Workflow saved");
     } catch (ex: any) {
-      toast.error(ex.message);
+      toast.error(
+        ex instanceof UnauthorizedError
+          ? "Your session expired. Sign in again."
+          : `Couldn't save the workflow: ${ex.message}`
+      );
+    } finally {
+      setSaving(false);
     }
   }
 
   return (
     <div className="space-y-5">
-      <div className="flex items-center justify-between">
-        <h1 className="text-2xl font-bold">Workflow</h1>
-        <Button onClick={save} disabled={!dirty}>💾 Save workflow</Button>
-      </div>
+      <PageHeader dirty={dirty} onSave={save} saving={saving} />
 
       <Card>
         <CardContent className="p-5 space-y-4">
-          <h3 className="text-sm font-bold text-primary uppercase tracking-wider">Global settings</h3>
+          <h3 className={SECTION_LABEL}>Global settings</h3>
           <div className="flex flex-col gap-3">
             <label className="flex items-center gap-2.5 text-sm cursor-pointer">
               <Switch
@@ -102,9 +140,10 @@ export default function WorkflowPage() {
             <div className="flex items-center gap-3 text-sm">
               <span>Target language for output</span>
               <select
-                className="h-9 rounded-md border border-input bg-transparent px-3 text-sm"
+                className="h-9 rounded-md border border-input bg-transparent px-3 text-sm focus-visible:outline-none focus-visible:ring-1 ring-ring"
                 value={wf.settings.target_language || "en"}
                 onChange={(e) => patch((w) => (w.settings.target_language = e.target.value))}
+                aria-label="Target language for output"
               >
                 {["en", "fa", "ar", "ru", "es", "de", "zh", "hi"].map((l) => (
                   <option key={l} value={l} className="bg-card">
@@ -120,36 +159,44 @@ export default function WorkflowPage() {
       <div className="space-y-3">
         {wf.stages.map((s, i) => (
           <Card key={s.id}>
-            <button
-              className="w-full flex items-center gap-3 px-5 py-4 text-left hover:bg-secondary/40 transition-colors"
-              onClick={() => setExpanded(expanded === s.id ? null : s.id)}
-            >
-              <span className="w-7 h-7 rounded-full bg-primary text-primary-foreground flex items-center justify-center text-xs font-extrabold shrink-0">
-                {i + 1}
-              </span>
-              <span className="flex-1 font-semibold">
-                {s.name} <span className="text-muted-foreground font-mono text-xs ml-1">{s.key}</span>
-              </span>
-              <span
-                onClick={(e) => {
-                  e.stopPropagation();
+            <div className="w-full flex items-center gap-3 px-5 py-4">
+              <button
+                className="flex flex-1 items-center gap-3 text-left focus-visible:outline-none focus-visible:ring-1 ring-ring rounded"
+                onClick={() => setExpanded(expanded === s.id ? null : s.id)}
+                aria-expanded={expanded === s.id}
+              >
+                <span className="w-7 h-7 rounded-full bg-primary/15 text-primary flex items-center justify-center text-xs font-semibold tnum shrink-0">
+                  {i + 1}
+                </span>
+                <span className="flex-1 font-medium">
+                  {s.name}{" "}
+                  <span className="text-muted-foreground font-mono text-xs ml-1">{s.key}</span>
+                </span>
+                <ChevronDown
+                  className={cn(
+                    "size-4 text-muted-foreground transition-transform",
+                    expanded === s.id && "rotate-180"
+                  )}
+                  aria-hidden
+                />
+              </button>
+              <Switch
+                checked={s.enabled}
+                onCheckedChange={() =>
                   patch((w) => {
                     const st = w.stages.find((x) => x.id === s.id);
                     if (st) st.enabled = !st.enabled;
-                  });
-                }}
-              >
-                <Switch checked={s.enabled} />
-              </span>
-            </button>
+                  })
+                }
+                aria-label={`${s.enabled ? "Disable" : "Enable"} ${s.name} stage`}
+              />
+            </div>
 
             {expanded === s.id && (
               <CardContent className="border-t space-y-4">
                 {s.prompt ? (
                   <div>
-                    <Label className="text-xs uppercase tracking-wider text-muted-foreground">
-                      Prompt template
-                    </Label>
+                    <Label className={SECTION_LABEL}>Prompt template</Label>
                     <Textarea
                       rows={8}
                       className="mt-1.5 font-mono text-xs"
@@ -173,7 +220,7 @@ export default function WorkflowPage() {
 
                 {s.key === "generate" && (
                   <div>
-                    <Label className="text-xs uppercase tracking-wider text-muted-foreground">Platforms</Label>
+                    <Label className={SECTION_LABEL}>Platforms</Label>
                     <div className="flex gap-2 flex-wrap mt-1.5">
                       {PLATS.map((p) => {
                         const on = (s.config.platforms || PLATS).includes(p);
@@ -181,11 +228,12 @@ export default function WorkflowPage() {
                           <button
                             key={p}
                             className={cn(
-                              "px-3 py-1.5 rounded-full text-xs font-semibold border transition-colors",
+                              "px-3 py-1.5 rounded-full text-xs font-medium border transition-colors focus-visible:outline-none focus-visible:ring-1 ring-ring",
                               on
-                                ? "bg-primary/20 text-primary border-primary"
-                                : "bg-secondary text-muted-foreground border-transparent"
+                                ? "bg-primary/15 text-primary border-primary/60"
+                                : "bg-secondary text-muted-foreground border-transparent row-hover"
                             )}
+                            aria-pressed={on}
                             onClick={() =>
                               patch((w) => {
                                 const st = w.stages.find((x) => x.id === s.id);
@@ -196,7 +244,7 @@ export default function WorkflowPage() {
                               })
                             }
                           >
-                            {p}
+                            {PLAT_LABEL[p]}
                           </button>
                         );
                       })}
@@ -206,9 +254,7 @@ export default function WorkflowPage() {
 
                 {s.key === "translate" && (
                   <div>
-                    <Label className="text-xs uppercase tracking-wider text-muted-foreground">
-                      Stage target language
-                    </Label>
+                    <Label className={SECTION_LABEL}>Stage target language</Label>
                     <Input
                       className="mt-1.5 w-40"
                       value={s.config.target_language || ""}
@@ -225,9 +271,7 @@ export default function WorkflowPage() {
 
                 {s.key === "filter" && (
                   <div>
-                    <Label className="text-xs uppercase tracking-wider text-muted-foreground">
-                      Min score to keep (0–1)
-                    </Label>
+                    <Label className={SECTION_LABEL}>Min score to keep (0–1)</Label>
                     <Input
                       type="number"
                       step="0.05"
@@ -247,9 +291,9 @@ export default function WorkflowPage() {
 
                 {s.key === "publish" && (
                   <div>
-                    <Label className="text-xs uppercase tracking-wider text-muted-foreground">Mode</Label>
+                    <Label className={SECTION_LABEL}>Mode</Label>
                     <select
-                      className="mt-1.5 h-9 rounded-md border border-input bg-transparent px-3 text-sm"
+                      className="mt-1.5 h-9 rounded-md border border-input bg-transparent px-3 text-sm focus-visible:outline-none focus-visible:ring-1 ring-ring"
                       value={s.config.mode || "manual"}
                       onChange={(e) =>
                         patch((w) => {
@@ -257,9 +301,10 @@ export default function WorkflowPage() {
                           if (st) st.config.mode = e.target.value;
                         })
                       }
+                      aria-label="Publish mode"
                     >
-                      <option value="manual" className="bg-card">manual — approve first</option>
-                      <option value="auto" className="bg-card">auto — publish immediately</option>
+                      <option value="manual" className="bg-card">Manual — approve first</option>
+                      <option value="auto" className="bg-card">Auto — publish immediately</option>
                     </select>
                   </div>
                 )}
@@ -267,6 +312,39 @@ export default function WorkflowPage() {
             )}
           </Card>
         ))}
+      </div>
+    </div>
+  );
+}
+
+function PageHeader({
+  dirty,
+  onSave,
+  saving,
+}: {
+  dirty: boolean;
+  onSave: (() => void) | null;
+  saving: boolean;
+}) {
+  return (
+    <div className="flex items-center justify-between gap-4 flex-wrap">
+      <div>
+        <h1 className="text-2xl font-bold">Workflow</h1>
+        <p className="text-sm text-muted-foreground mt-1">
+          Tune the pipeline: stages, prompts, and publishing behavior.
+        </p>
+      </div>
+      <div className="flex items-center gap-3">
+        {dirty && (
+          <span className="text-xs text-amber-400" role="status">
+            Unsaved changes
+          </span>
+        )}
+        {onSave && (
+          <Button onClick={onSave} disabled={!dirty || saving}>
+            {saving ? "Saving…" : "Save workflow"}
+          </Button>
+        )}
       </div>
     </div>
   );

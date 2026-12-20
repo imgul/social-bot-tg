@@ -29,3 +29,4 @@ venv/
 # editors
 .idea/
 .vscode/
+.skills/

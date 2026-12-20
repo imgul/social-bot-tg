@@ -44,4 +44,26 @@
     font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto,
       Helvetica, Arial, sans-serif;
   }
+
+  /* Tabular figures for stats, counts, timestamps — keeps digits from dancing. */
+  .tnum {
+    font-variant-numeric: tabular-nums;
+  }
+
+  /* Hover styles only for real pointers — on touch, :hover latches after tap
+     and reads as a stuck selected state (better-ui). */
+  @media (hover: hover) {
+    .row-hover:hover {
+      @apply border-border/80 bg-accent/40;
+    }
+  }
+
+  /* Headings: optical tightening as type gets bigger (interface-design). */
+  h1 {
+    letter-spacing: -0.02em;
+  }
+  h2,
+  h3 {
+    letter-spacing: -0.01em;
+  }
 }

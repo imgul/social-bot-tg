@@ -16,7 +16,7 @@ export async function GET(req: Request) {
 
   const where: string[] = [];
   const params: any[] = [];
-  if (status) {
+  if (status && status !== "all") {
     where.push("p.status = ?");
     params.push(status);
   }
