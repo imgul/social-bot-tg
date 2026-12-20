@@ -13,7 +13,7 @@
 | Publishing | `lib/publish.ts` supports real API publishers x, LinkedIn, Instagram, Facebook, WhatsApp, Telegram; blog is content-only | No publishing node is advertised yet. Existing publisher behavior is not faked or modified. |
 | LLM | `lib/llm.ts` global/provider config, environment overrides, JSON retry; legacy stages can heuristically fall back | Reused only through stages in this slice. Standalone LLM/Agent nodes are not shipped yet. |
 | Database/auth | `lib/db.ts` supports Postgres + SQLite; `requireAuth` bearer session middleware protects APIs | New additive tables and existing auth only; no Prisma, second auth or service. |
-| UI | Existing `/workflow` holds legacy stages, settings, model connection and queue automations | Preserved as **Workflow settings**. `/flows` and `/flows/[id]` provide the new canvas and workflow list; no legacy record is rewritten. |
+| UI | Existing `/workflow` is the primary graph Studio and `/workflow/[id]` is its canvas editor. The former stages, prompts, model connection and queue automations are preserved at `/workflow/settings`. `/flows` remains an alias to the Studio list; no legacy record is rewritten. |
 
 ## Implemented foundation + vertical slice (current)
 

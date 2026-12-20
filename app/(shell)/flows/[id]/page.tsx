@@ -333,7 +333,7 @@ function Studio({ id }: { id: number }) {
     <div className="-mx-4 -mt-3 flex h-[calc(100dvh-3.5rem)] min-h-[700px] flex-col overflow-hidden border-t bg-background sm:-mx-6 lg:-mx-8 lg:-mt-8 lg:h-[calc(100dvh-4.5rem)]">
       {/* Toolbar */}
       <div className="z-10 flex flex-wrap items-center gap-2 border-b bg-card px-3 py-2 sm:px-4">
-        <Button variant="ghost" size="icon" asChild aria-label="Back to workflows"><Link href="/flows"><ArrowLeft className="size-4" /></Link></Button>
+        <Button variant="ghost" size="icon" asChild aria-label="Back to workflows"><Link href="/workflow"><ArrowLeft className="size-4" /></Link></Button>
         <div className="min-w-[180px] flex-1 sm:max-w-xs">
           <Input aria-label="Workflow name" value={name} onChange={(e) => { setName(e.target.value); setDirty(true); }} className="h-8 border-transparent bg-transparent px-2 font-semibold focus-visible:border-input" />
           <p className="px-2 text-[10px] text-muted-foreground">{dirty ? "Unsaved changes" : draftDiffers ? `Draft changes · active v${flow?.version}` : flow?.status === "active" && flow.enabled ? `Active · v${flow.version}` : "Draft"}</p>

@@ -44,7 +44,7 @@ export default function FlowsPage() {
     setBusy(true);
     try {
       const result = await api<{ id: number }>("/flows", { method: "POST", body: { name, definition } });
-      location.href = `/flows/${result.id}`;
+      location.href = `/workflow/${result.id}`;
     } catch (e: any) {
       toast.error(e.message || "Could not create workflow");
       setBusy(false);
@@ -57,7 +57,7 @@ export default function FlowsPage() {
       body: { name: `${flow.name} copy`, definition: result.definition },
     });
     toast.success("Workflow duplicated");
-    location.href = `/flows/${created.id}`;
+    location.href = `/workflow/${created.id}`;
   }
   async function remove(flow: Flow) {
     if (!confirm(`Delete “${flow.name}”? Its execution history will also be deleted.`)) return;
@@ -75,6 +75,7 @@ export default function FlowsPage() {
           <div className="flex items-center gap-2 text-sm text-muted-foreground"><Workflow className="size-4" /> Workflow Studio</div>
           <h1 className="mt-1 text-2xl font-semibold tracking-tight">Visual automations</h1>
           <p className="mt-1 text-sm text-muted-foreground">Build SocialBot-native content pipelines. Legacy routing workflows remain unchanged.</p>
+          <Link href="/workflow/settings" className="mt-2 inline-flex text-xs font-medium text-primary hover:underline">Legacy pipeline, prompts & model settings →</Link>
         </div>
         <Button onClick={() => setShowTemplates((v) => !v)} disabled={busy}>
           {busy ? <Loader2 className="mr-2 size-4 animate-spin" /> : <Plus className="mr-2 size-4" />}
@@ -116,7 +117,7 @@ export default function FlowsPage() {
             <CardContent className="flex flex-wrap items-center gap-4 p-4">
               <div className="grid size-10 shrink-0 place-items-center rounded-xl bg-primary/10 text-primary"><Workflow className="size-5" /></div>
               <div className="min-w-0 flex-1">
-                <Link href={`/flows/${flow.id}`} className="font-medium hover:text-primary">{flow.name}</Link>
+                <Link href={`/workflow/${flow.id}`} className="font-medium hover:text-primary">{flow.name}</Link>
                 <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
                   <span className={`rounded-full px-2 py-0.5 ${flow.status === "active" && flow.enabled ? "bg-emerald-500/10 text-emerald-600" : "bg-muted"}`}>{flow.status === "active" && flow.enabled ? "Active v" + flow.version : "Draft"}</span>
                   <span>{flow.trigger_type.replaceAll("_", " ")}</span>
@@ -127,7 +128,7 @@ export default function FlowsPage() {
               <div className="flex items-center gap-2">
                 <Button variant="outline" size="sm" onClick={() => duplicate(flow)}><Copy className="mr-1.5 size-3.5" /> Duplicate</Button>
                 <Button variant="ghost" size="icon" aria-label="Delete workflow" onClick={() => remove(flow)}><Trash2 className="size-4" /></Button>
-                <Button variant="ghost" size="icon" asChild aria-label="Open workflow"><Link href={`/flows/${flow.id}`}><ArrowUpRight className="size-4" /></Link></Button>
+                <Button variant="ghost" size="icon" asChild aria-label="Open workflow"><Link href={`/workflow/${flow.id}`}><ArrowUpRight className="size-4" /></Link></Button>
               </div>
             </CardContent>
           </Card>
