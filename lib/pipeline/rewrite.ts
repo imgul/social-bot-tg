@@ -28,7 +28,7 @@ function heuristic(text: string) {
 
 export async function runRewrite(
   text: string,
-  opts: { prompt?: string | null } = {}
+  opts: { prompt?: string | null; llm?: import("../llm-providers").LlmSelection | null } = {}
 ): Promise<{ title: string; summary: string; body: string; engine: string }> {
   const snippet = text.slice(0, 6000);
   const base = heuristic(snippet);
@@ -46,7 +46,7 @@ export async function runRewrite(
 
 Return JSON: {"title": "<=90 chars compelling headline", "summary": "2-3 sentence summary", "body": "full rewritten article-ready text, markdown, with links preserved"}`;
 
-  const data = await chatJson(tmpl.replace("{text}", snippet), { system: sys });
+  const data = await chatJson(tmpl.replace("{text}", snippet), { system: sys, llm: opts.llm });
   if (!data) return base;
 
   return {

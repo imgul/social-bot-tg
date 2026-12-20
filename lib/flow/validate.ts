@@ -21,6 +21,7 @@ export type FlowDefinition = {
   nodes: FlowNode[];
   edges: FlowEdge[];
   viewport?: { x: number; y: number; zoom?: number };
+  settings?: { llm?: import("../llm-providers").LlmSelection; [key: string]: any };
 };
 
 export type ValidationIssue = {

@@ -185,6 +185,18 @@ test("persisted graph execution runs nodes in order and stores inspectable outpu
   assert.match(String(runs[1].output), /developers/);
 });
 
+test("workflow model defaults are preserved in each execution definition snapshot", async () => {
+  const definition = {
+    nodes: [{ id: "trigger", type: "manual_trigger", config: {} }],
+    edges: [],
+    settings: { llm: { provider: "groq", model: "llama-3.3-70b-versatile" } },
+  };
+  const inserted = await q("INSERT INTO flows (name, definition, created_at, updated_at) VALUES (?, ?, datetime('now'), datetime('now')) RETURNING id", ["model-snapshot-test", JSON.stringify(definition)]);
+  const executionId = await createExecution(Number(inserted[0].id), { type: "manual_trigger", test: true }, {}, definition as any);
+  const execution = await q1("SELECT definition_snapshot FROM flow_executions WHERE id = ?", [executionId]);
+  assert.deepEqual(JSON.parse(String(execution?.definition_snapshot)).settings, definition.settings);
+});
+
 test("Merge node joins only active branch values with configured text precedence", async () => {
   const definition = {
     nodes: [
