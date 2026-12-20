@@ -58,7 +58,7 @@ function heuristicVerdict(text: string, channelDesc: string): Verdict {
 export async function runFilter(
   text: string,
   channelDesc: string,
-  opts: { prompt?: string | null } = {}
+  opts: { prompt?: string | null; llm?: import("../llm-providers").LlmSelection | null } = {}
 ): Promise<Verdict> {
   const snippet = text.slice(0, MAX_TEXT);
   const base = heuristicVerdict(snippet, channelDesc);
@@ -81,7 +81,7 @@ Post:
 Answer with JSON only: {"keep": true/false, "promo": true/false, "irrelevant": true/false, "score": 0.0-1.0, "reason": "one sentence"}`;
 
   const user = tmpl.replace("{channel}", channelDesc || "unknown").replace("{text}", snippet);
-  const data = await chatJson(user, { system: sys });
+  const data = await chatJson(user, { system: sys, llm: opts.llm });
   if (!data) return base;
 
   const keep = Boolean(data.keep ?? base.keep);

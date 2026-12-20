@@ -223,7 +223,7 @@ export async function runFlowExecution(
         let result: any;
         try {
           result = handler
-            ? await handler({ config: resolveConfig(node.type, node.config), input: { trigger }, context, flow, node: { id: node.id, type: node.type } })
+            ? await handler({ config: resolveConfig(node.type, node.config), input: { trigger }, context, flow, flow_settings: def.settings, node: { id: node.id, type: node.type } })
             : { error: `no trigger handler for ${node.type}` };
         } catch (e: any) {
           result = { error: String(e?.message || e) };
@@ -306,6 +306,7 @@ export async function runFlowExecution(
         input: inputs,
         context,
         flow,
+        flow_settings: def.settings,
         node: { id: node.id, type: node.type },
       });
     } catch (e: any) {

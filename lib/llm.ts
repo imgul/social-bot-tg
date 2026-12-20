@@ -7,6 +7,7 @@
 
 import { config } from "./config";
 import { getSetting } from "./db";
+import { providerById, resolveLlmSelection, type LlmSelection } from "./llm-providers";
 
 export type LlmCfg = {
   baseUrl: string;
@@ -36,17 +37,35 @@ export function resolveLlmConfig(settings: any): LlmCfg | null {
 let cache: { cfg: LlmCfg | null; at: number } | null = null;
 const CACHE_MS = 30_000;
 
-export async function getLlmConfig(): Promise<LlmCfg | null> {
-  if (cache && Date.now() - cache.at < CACHE_MS) return cache.cfg;
-  let settings: any = null;
-  try {
-    settings = await getSetting<any>("llm_settings", null);
-  } catch {
-    settings = null;
+export async function getLlmConfig(selection?: LlmSelection | null): Promise<LlmCfg | null> {
+  let cfg: LlmCfg | null;
+  if (cache && Date.now() - cache.at < CACHE_MS) {
+    cfg = cache.cfg;
+  } else {
+    let settings: any = null;
+    try {
+      settings = await getSetting<any>("llm_settings", null);
+    } catch {
+      settings = null;
+    }
+    cfg = resolveLlmConfig(settings);
+    cache = { cfg, at: Date.now() };
   }
-  const cfg = resolveLlmConfig(settings);
-  cache = { cfg, at: Date.now() };
-  return cfg;
+  if (!selection) return cfg;
+  const provider = selection.provider ? providerById(selection.provider) : undefined;
+  if (selection.provider && (!provider || (selection.provider === "custom" && !selection.base_url?.trim()))) return null;
+  const override = resolveLlmSelection(selection);
+  // Local Ollama's OpenAI-compatible endpoint does not require an API key.
+  if (!cfg && selection.provider === "ollama") {
+    return {
+      baseUrl: override.baseUrl || provider!.baseUrl,
+      apiKey: "",
+      model: override.model || provider!.defaultModel,
+      temperature: 0.4,
+    };
+  }
+  if (!cfg) return null;
+  return { ...cfg, ...override };
 }
 
 /** Call after saving llm_settings so the next chat() sees it. */
@@ -73,9 +92,9 @@ export async function llmStatus(): Promise<{
 
 export async function chat(
   prompt: string,
-  opts: { system?: string; jsonMode?: boolean; temperature?: number; maxTokens?: number } = {}
+  opts: { system?: string; jsonMode?: boolean; temperature?: number; maxTokens?: number; llm?: LlmSelection | null } = {}
 ): Promise<string | null> {
-  const cfg = await getLlmConfig();
+  const cfg = await getLlmConfig(opts.llm);
   if (!cfg) return null;
   const messages: any[] = [];
   if (opts.system) messages.push({ role: "system", content: opts.system });
@@ -92,7 +111,7 @@ export async function chat(
       method: "POST",
       headers: {
         "Content-Type": "application/json",
-        Authorization: `Bearer ${cfg.apiKey}`,
+        ...(cfg.apiKey ? { Authorization: `Bearer ${cfg.apiKey}` } : {}),
       },
       body: JSON.stringify(payload),
       signal: AbortSignal.timeout(90_000),
@@ -106,7 +125,7 @@ export async function chat(
         method: "POST",
         headers: {
           "Content-Type": "application/json",
-          Authorization: `Bearer ${cfg.apiKey}`,
+          ...(cfg.apiKey ? { Authorization: `Bearer ${cfg.apiKey}` } : {}),
         },
         body: JSON.stringify(payload),
         signal: AbortSignal.timeout(90_000),
@@ -183,7 +202,7 @@ export async function testLlm(draft?: Partial<LlmCfg>): Promise<{
 
 export async function chatJson(
   prompt: string,
-  opts: { system?: string } = {}
+  opts: { system?: string; llm?: LlmSelection | null } = {}
 ): Promise<Record<string, any> | null> {
   const raw = await chat(prompt, { ...opts, jsonMode: true, temperature: 0.2 });
   return raw ? parseJsonLoose(raw) : null;

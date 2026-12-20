@@ -14,7 +14,8 @@ import { runRewrite } from "../pipeline/rewrite";
 import { runGenerate } from "../pipeline/generate";
 import { getBotToken } from "../tg";
 import { sendTelegramMessage } from "../telegram";
-import { chat, chatJson, llmStatus } from "../llm";
+import { chat, chatJson, getLlmConfig } from "../llm";
+import { mergeLlmSelections, type LlmSelection } from "../llm-providers";
 import { runGoogleSheetsOperation } from "./google-sheets";
 import { evaluateCondition, interpolateJsonStrings, parseVariablesObject, renderTemplate, resolveVariablePath } from "./variables";
 import { formatPlatformDraft, mergeBranchValues, normalizeEvaluation, selectSwitchBranch } from "./node-utils";
@@ -34,6 +35,8 @@ export type NodeHandlerCtx = {
   /** execution context: { post_id, trigger } */
   context: Record<string, any>;
   flow: any;
+  /** Model defaults snapshotted with this execution's graph definition. */
+  flow_settings?: { llm?: LlmSelection };
   node: { id: string; type: string };
 };
 
@@ -50,6 +53,10 @@ async function loadPost(ctx: NodeHandlerCtx) {
 function primaryText(input: any): string {
   const v = input?.in ?? input;
   return String(v?.text ?? v?.body ?? v?.translated_text ?? "").trim();
+}
+
+function llmSelectionForNode(ctx: NodeHandlerCtx) {
+  return mergeLlmSelections(ctx.flow_settings?.llm, ctx.config?._llm);
 }
 
 export const HANDLERS: Record<string, NodeHandler> = {
@@ -87,6 +94,8 @@ export const HANDLERS: Record<string, NodeHandler> = {
 
   // ------------------------------------------------------------ content
   spam_filter: async (ctx) => {
+    const llm = llmSelectionForNode(ctx);
+    if (llm && !(await getLlmConfig(llm))) return { error: "Selected provider/model is unavailable. Configure the API key in Workflow Settings → Model connection and check the provider URL." };
     const text = primaryText(ctx.input);
     const { post } = await loadPost(ctx);
     // channel context for the filter (same as the legacy runner)
@@ -95,7 +104,7 @@ export const HANDLERS: Record<string, NodeHandler> = {
       const ch = await q1("SELECT title, description FROM channels WHERE id = ?", [post.channel_id]);
       desc = [ch?.title || "", ch?.description || ""].filter(Boolean).join(" ");
     }
-    const verdict = await runFilter(text, desc, { prompt: ctx.config.prompt || null });
+    const verdict = await runFilter(text, desc, { prompt: ctx.config.prompt || null, llm });
     const { postId } = await loadPost(ctx);
     if (postId) {
       if (verdict.keep) {
@@ -111,12 +120,14 @@ export const HANDLERS: Record<string, NodeHandler> = {
   },
 
   categorize: async (ctx) => {
+    const llm = llmSelectionForNode(ctx);
+    if (llm && !(await getLlmConfig(llm))) return { error: "Selected provider/model is unavailable. Configure the API key in Workflow Settings → Model connection and check the provider URL." };
     const text = primaryText(ctx.input);
     const catRows = await q("SELECT name FROM categories WHERE enabled = 1 ORDER BY id");
     const res = await runCategorize(
       text,
       catRows.map((r) => r.name),
-      { prompt: ctx.config.prompt || null }
+      { prompt: ctx.config.prompt || null, llm }
     );
     const { postId } = await loadPost(ctx);
     if (postId) {
@@ -137,6 +148,8 @@ export const HANDLERS: Record<string, NodeHandler> = {
   },
 
   translate: async (ctx) => {
+    const llm = llmSelectionForNode(ctx);
+    if (llm && !(await getLlmConfig(llm))) return { error: "Selected provider/model is unavailable. Configure the API key in Workflow Settings → Model connection and check the provider URL." };
     const { post, channel } = await loadPost(ctx);
     const text = primaryText(ctx.input);
     const sourceLang = detectLanguage(text);
@@ -148,6 +161,7 @@ export const HANDLERS: Record<string, NodeHandler> = {
     const target = ctx.config.target_language || legacyTarget;
     const res = await runTranslate(text, target, sourceLang, {
       prompt: ctx.config.prompt || null,
+      llm,
     });
     if (post) {
       await q(
@@ -161,8 +175,10 @@ export const HANDLERS: Record<string, NodeHandler> = {
   },
 
   rewrite: async (ctx) => {
+    const llm = llmSelectionForNode(ctx);
+    if (llm && !(await getLlmConfig(llm))) return { error: "Selected provider/model is unavailable. Configure the API key in Workflow Settings → Model connection and check the provider URL." };
     const working = primaryText(ctx.input);
-    const res = await runRewrite(working, { prompt: ctx.config.prompt || null });
+    const res = await runRewrite(working, { prompt: ctx.config.prompt || null, llm });
     const { postId } = await loadPost(ctx);
     if (postId) {
       await q(
@@ -182,6 +198,8 @@ export const HANDLERS: Record<string, NodeHandler> = {
   },
 
   generate_content: async (ctx) => {
+    const llm = llmSelectionForNode(ctx);
+    if (llm && !(await getLlmConfig(llm))) return { error: "Selected provider/model is unavailable. Configure the API key in Workflow Settings → Model connection and check the provider URL." };
     const incoming = ctx.input.in || {};
     const body = String(incoming.body || incoming.text || "");
     const title = incoming.title || body.split("\n")[0].slice(0, 100);
@@ -195,6 +213,7 @@ export const HANDLERS: Record<string, NodeHandler> = {
       url: post?.telegram_url || incoming.url || null,
       platforms,
       prompt: ctx.config.prompt || null,
+      llm,
     });
     if (post) {
       await q("UPDATE posts SET generated = ?, updated_at = ? WHERE id = ?", [
@@ -229,13 +248,14 @@ export const HANDLERS: Record<string, NodeHandler> = {
     const incoming = ctx.input.in || {};
     const text = primaryText(ctx.input);
     if (!text) return { error: "Content Summarizer received no text." };
-    const status = await llmStatus();
-    if (!status.available) return { error: "Content Summarizer needs a connected LLM. Open Workflow Settings → Model connection and configure a provider." };
+    const llm = llmSelectionForNode(ctx);
+    const status = await getLlmConfig(llm);
+    if (!status) return { error: "Content Summarizer needs a connected LLM. Open Workflow Settings → Model connection and configure a provider." };
     const maxWords = Math.max(1, Math.min(500, Math.trunc(Number(ctx.config.max_length) || 80)));
     const extra = String(ctx.config.prompt || "").trim();
     const response = await chat(
       `Summarize the source in no more than ${maxWords} words. Preserve key facts and do not add claims. ${extra ? `Additional instructions: ${extra}\n\n` : ""}Source:\n${text.slice(0, 12000)}`,
-      { system: "You summarize social-media source material accurately. Do not invent details or mention hidden reasoning.", maxTokens: 700 }
+      { system: "You summarize social-media source material accurately. Do not invent details or mention hidden reasoning.", maxTokens: 700, llm }
     );
     if (!response?.trim()) return { error: `The configured model (${status.model}) returned no summary or the request failed. Check provider status and retry.` };
     const summary = response.trim().slice(0, 6000);
@@ -246,15 +266,16 @@ export const HANDLERS: Record<string, NodeHandler> = {
     const incoming = ctx.input.in || {};
     const text = primaryText(ctx.input);
     if (!text) return { error: "Content Evaluator received no text." };
-    const status = await llmStatus();
-    if (!status.available) return { error: "Content Evaluator needs a connected LLM. Open Workflow Settings → Model connection and configure a provider." };
+    const llm = llmSelectionForNode(ctx);
+    const status = await getLlmConfig(llm);
+    if (!status) return { error: "Content Evaluator needs a connected LLM. Open Workflow Settings → Model connection and configure a provider." };
     const readyThreshold = Math.max(0, Math.min(100, Math.round(Number(ctx.config.ready_score) || 80)));
     const rejectThreshold = Math.max(0, Math.min(100, Math.round(Number(ctx.config.reject_score) || 40)));
     if (rejectThreshold >= readyThreshold) return { error: "Content Evaluator thresholds are invalid: reject must be lower than ready." };
     const guidance = String(ctx.config.instructions || "").trim().slice(0, 2000);
     const evaluation = await chatJson(
       `Evaluate this draft for factual restraint, relevance, clarity, and publication readiness. Score from 0 to 100. Identify only actionable issues. Do not rewrite it. ${guidance ? `Additional policy: ${guidance}\n\n` : ""}Draft:\n${text.slice(0, 10000)}\n\nReturn JSON only: {"score": number, "issues": ["short actionable issue"], "assessment": "brief summary"}`,
-      { system: "You are a strict editorial quality evaluator. Assess only the supplied text, do not invent facts, and never reveal private chain-of-thought. Return a concise operational assessment." }
+      { system: "You are a strict editorial quality evaluator. Assess only the supplied text, do not invent facts, and never reveal private chain-of-thought. Return a concise operational assessment.", llm }
     );
     if (!evaluation) return { error: `The configured model (${status.model}) did not return valid structured evaluation data.` };
     try {

@@ -71,7 +71,7 @@ function heuristicGenerate(title: string, summary: string, body: string, tags: s
 
 async function llmGenerate(
   title: string, summary: string, body: string, tags: string[], url: string | null,
-  platforms: string[], prompt?: string | null
+  platforms: string[], prompt?: string | null, llm?: import("../llm-providers").LlmSelection | null
 ) {
   const sys =
     "You are a social media editor for a tech/AI media brand. Write platform-native copy: " +
@@ -101,7 +101,7 @@ Return JSON: {"blog": {"title": str, "summary": str, "content_md": str}, "x": [s
     .replace("{tags}", tags.join(", ") || "-")
     .replace("{url}", url || "-");
 
-  const data = await chatJson(user, { system: sys });
+  const data = await chatJson(user, { system: sys, llm });
   if (!data) return null;
 
   const out: Record<string, any> = { engine: "llm" };
@@ -133,6 +133,7 @@ export async function runGenerate(
     url?: string | null;
     platforms?: string[];
     prompt?: string | null;
+    llm?: import("../llm-providers").LlmSelection | null;
   } = {}
 ): Promise<Record<string, any>> {
   const platforms = (opts.platforms || [...PLATFORMS]).filter((p) => (PLATFORMS as readonly string[]).includes(p));
@@ -140,7 +141,7 @@ export async function runGenerate(
   const url = opts.url ?? null;
 
   let result: Record<string, any> | null = null;
-  result = await llmGenerate(title, summary, body, tags, url, platforms, opts.prompt).catch(() => null);
+  result = await llmGenerate(title, summary, body, tags, url, platforms, opts.prompt, opts.llm).catch(() => null);
   if (!result) result = heuristicGenerate(title, summary, body, tags, url);
 
   const filtered: Record<string, any> = {};

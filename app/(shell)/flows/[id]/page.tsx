@@ -26,12 +26,13 @@ import {
 import {
   Activity, AlignLeft, ArrowLeft, ArrowRight, Braces, Check, ChevronDown, CircleAlert, CircleCheck,
   Clock3, Copy, FileCheck2, GitBranch, GripVertical, Inbox, Languages, ListChecks, Loader2, Merge, MessageSquare,
-  MoreHorizontal, PenLine, Play, Plus, Redo2, Save, Search, Send, ShieldCheck, Sparkles, Table2, TableProperties, Tags,
+  MoreHorizontal, PenLine, Play, Plus, Redo2, Save, Search, Send, Settings2, ShieldCheck, Sparkles, Table2, TableProperties, Tags,
   Trash2, Undo2, Workflow, X, Zap, ZoomIn,
 } from "lucide-react";
 import { toast } from "sonner";
 import { api, UnauthorizedError } from "@/lib/client";
 import { FLOW_CATEGORIES, FLOW_NODES, FLOW_NODE_MAP, resolveConfig, type FieldDef, type FlowNodeDefinition } from "@/lib/flow/defs";
+import { LLM_PROVIDERS, type LlmSelection } from "@/lib/llm-providers";
 import { hasErrors, validateFlow, type FlowDefinition } from "@/lib/flow/validate";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -113,12 +114,63 @@ function FieldEditor({ field, value, onChange, channels, categories }: {
   return <Input value={value ?? ""} placeholder={field.placeholder} onChange={(e) => onChange(e.target.value)} />;
 }
 
+const LLM_NODE_TYPES = new Set(["spam_filter", "categorize", "translate", "rewrite", "generate_content", "content_summarizer", "content_evaluator"]);
+
+function ModelSelectionEditor({
+  value,
+  onChange,
+  fallbackLabel,
+}: {
+  value: LlmSelection;
+  onChange: (next: LlmSelection) => void;
+  fallbackLabel: string;
+}) {
+  const provider = LLM_PROVIDERS.find((item) => item.id === value.provider);
+  return (
+    <div className="space-y-3 rounded-lg border bg-background p-3">
+      <div className="space-y-1.5">
+        <label className="text-xs font-medium">Provider</label>
+        <select
+          className="h-9 w-full rounded-md border bg-background px-2 text-xs"
+          value={value.provider || ""}
+          onChange={(event) => onChange({
+            ...value,
+            provider: event.target.value,
+            model: event.target.value ? LLM_PROVIDERS.find((item) => item.id === event.target.value)?.defaultModel || "" : "",
+            base_url: event.target.value === "custom" ? value.base_url || "" : "",
+          })}
+        >
+          <option value="">{fallbackLabel}</option>
+          {LLM_PROVIDERS.map((item) => <option key={item.id} value={item.id}>{item.label}</option>)}
+        </select>
+      </div>
+      <div className="space-y-1.5">
+        <label className="text-xs font-medium">Model</label>
+        <Input
+          value={value.model || ""}
+          placeholder={provider?.defaultModel || "Use the configured default"}
+          onChange={(event) => onChange({ ...value, model: event.target.value })}
+          className="h-9 text-xs"
+        />
+        <p className="text-[10px] text-muted-foreground">Leave blank to use the provider's recommended or configured default.</p>
+      </div>
+      {value.provider === "custom" && <div className="space-y-1.5">
+        <label className="text-xs font-medium">OpenAI-compatible base URL</label>
+        <Input value={value.base_url || ""} placeholder="https://api.example.com/v1" onChange={(event) => onChange({ ...value, base_url: event.target.value })} className="h-9 text-xs" />
+      </div>}
+      <p className="text-[10px] leading-relaxed text-muted-foreground">Uses the app's saved API key where required; Ollama is keyless. Credentials are never saved in the workflow.</p>
+    </div>
+  );
+}
+
 function Studio({ id }: { id: number }) {
   const router = useRouter();
   const rf = useRef<ReactFlowInstance<CanvasNode, Edge> | null>(null);
   const [flow, setFlow] = useState<FlowRow | null>(null);
   const [name, setName] = useState("");
   const [priority, setPriority] = useState(0);
+  const [workflowLlm, setWorkflowLlm] = useState<LlmSelection>({});
+  const [modelSettingsNodeId, setModelSettingsNodeId] = useState<string | null>(null);
   const [nodes, setNodes] = useState<CanvasNode[]>([]);
   const [edges, setEdges] = useState<Edge[]>([]);
   const [dirty, setDirty] = useState(false);
@@ -169,6 +221,8 @@ function Studio({ id }: { id: number }) {
     try {
       const f = await api<FlowRow>(`/flows/${id}`);
       setFlow(f); setName(f.name); setPriority(f.priority || 0);
+      setWorkflowLlm(f.definition?.settings?.llm || {});
+      setModelSettingsNodeId(null);
       const graph = f.definition || { nodes: [], edges: [] };
       setNodes(graph.nodes.map((n: any) => ({ ...n, type: "studio", data: { type: n.type, config: resolveConfig(n.type, n.config), label: n.label } })));
       setEdges(graph.edges.map((e: any) => ({ ...e, type: "smoothstep", animated: false })));
@@ -244,6 +298,7 @@ function Studio({ id }: { id: number }) {
       nodes: nodes.map((n) => ({ id: n.id, type: n.data.type, position: n.position, config: n.data.config, ...(n.data.label ? { label: n.data.label } : {}) })),
       edges: edges.map((e) => ({ id: e.id, source: e.source, sourceHandle: e.sourceHandle, target: e.target, targetHandle: e.targetHandle })),
       viewport: vp,
+      settings: { ...(flow?.definition?.settings || {}), llm: workflowLlm },
     };
   }
   async function save(options: { quiet?: boolean } = {}): Promise<boolean> {
@@ -274,7 +329,7 @@ function Studio({ id }: { id: number }) {
     if (!dirty || saving || draggingNode.current || autoSaveState === "error") return;
     const timer = window.setTimeout(() => { void save({ quiet: true }); }, 900);
     return () => window.clearTimeout(timer);
-  }, [dirty, saving, name, priority, nodes, edges, autoSaveState]);
+  }, [dirty, saving, name, priority, workflowLlm, nodes, edges, autoSaveState]);
   function validate() {
     const result = validateFlow(graph()); setIssues(result);
     const errors = result.filter((i) => i.severity === "error").length;
@@ -450,11 +505,21 @@ function Studio({ id }: { id: number }) {
           {selectedNode && nodeDef ? <div className="min-h-0 flex-1 overflow-y-auto p-4">
             <div className="mb-4 flex items-start gap-3"><span className="grid size-9 shrink-0 place-items-center rounded-lg bg-primary/10 text-primary"><Workflow className="size-4" /></span><div><p className="font-semibold">{nodeDef.label}</p><p className="mt-1 text-xs text-muted-foreground">{nodeDef.description}</p></div></div>
             <div className="mb-4 rounded-lg bg-muted/60 p-3"><p className="text-[10px] font-semibold uppercase text-muted-foreground">Ports</p><p className="mt-1 text-xs">Input: {nodeDef.inputs.map((p) => p.label).join(", ") || "none"}</p><p className="mt-1 text-xs">Output: {nodeDef.outputs.map((p) => p.label).join(", ") || "terminal"}</p></div>
+            {LLM_NODE_TYPES.has(selectedNode.data.type) && <div className="mb-4 space-y-2">
+              <Button type="button" variant="outline" size="sm" className="h-8 w-full justify-start" onClick={() => setModelSettingsNodeId((current) => current === selectedNode.id ? null : selectedNode.id)}>
+                <Settings2 className="mr-2 size-3.5" />{modelSettingsNodeId === selectedNode.id ? "Hide model customization" : "Customize provider & model"}
+                {(selectedNode.data.config._llm?.provider || selectedNode.data.config._llm?.model) && <span className="ml-auto text-[10px] text-primary">Override active</span>}
+              </Button>
+              {modelSettingsNodeId === selectedNode.id && <>
+                <ModelSelectionEditor value={selectedNode.data.config._llm || {}} onChange={(value) => updateConfig("_llm", value)} fallbackLabel="Use workflow default" />
+                {(selectedNode.data.config._llm?.provider || selectedNode.data.config._llm?.model || selectedNode.data.config._llm?.base_url) && <Button type="button" variant="ghost" size="sm" className="h-7 px-2 text-[10px]" onClick={() => updateConfig("_llm", null)}>Reset to workflow default</Button>}
+              </>}
+            </div>}
             {nodeDef.fields.map((field) => <div key={field.key} className="mb-4 space-y-1.5"><label className="text-xs font-medium">{field.label}{field.required && <span className="text-destructive"> *</span>}</label><FieldEditor field={field} value={selectedNode.data.config[field.key] ?? field.default} onChange={(value) => updateConfig(field.key, value)} channels={channels} categories={categories} />{field.help && <p className="text-[10px] leading-relaxed text-muted-foreground">{field.help}</p>}</div>)}
             {!nodeDef.fields.length && <p className="text-xs text-muted-foreground">No configuration required.</p>}
             {issueForNode(selectedNode.id).map((issue, i) => <p key={i} className="mt-2 flex gap-1 text-xs text-destructive"><CircleAlert className="size-3.5 shrink-0" />{issue.message}</p>)}
             <Button variant="outline" size="sm" className="mt-4 w-full" onClick={() => { commit(nodes.filter((n) => n.id !== selectedNode.id), edges.filter((e) => e.source !== selectedNode.id && e.target !== selectedNode.id)); setSelectedId(null); }}><Trash2 className="mr-2 size-3.5" />Delete node</Button>
-          </div> : <div className="space-y-4 p-4"><div><p className="font-semibold">Workflow settings</p><p className="mt-1 text-xs text-muted-foreground">Graph selection runs the highest-priority active channel match first. Legacy automations keep their existing priority and merge behavior.</p></div><div className="space-y-1.5"><label className="text-xs font-medium">Priority</label><Input type="number" min={-1000} max={1000} value={priority} onChange={(e) => { setPriority(Math.max(-1000, Math.min(1000, Number(e.target.value) || 0))); markDirty(); }} /><p className="text-[10px] text-muted-foreground">Higher priority wins when active graph triggers overlap.</p></div><div className="rounded-lg bg-muted/60 p-3 text-[10px] leading-relaxed text-muted-foreground">Draft edits never change the active production graph until you activate the draft. Executions keep their own definition snapshot.</div></div>}
+          </div> : <div className="space-y-4 p-4"><div><p className="font-semibold">Workflow settings</p><p className="mt-1 text-xs text-muted-foreground">Graph selection runs the highest-priority active channel match first. Legacy automations keep their existing priority and merge behavior.</p></div><div className="space-y-2"><div><p className="text-xs font-medium">Default provider & model</p><p className="mt-1 text-[10px] leading-relaxed text-muted-foreground">Used by every AI node unless a node-specific override is set. Leave both defaults to use Workflow Settings → Model connection.</p></div><ModelSelectionEditor value={workflowLlm} onChange={(value) => { setWorkflowLlm(value); markDirty(); }} fallbackLabel="Use app model connection" /></div><div className="space-y-1.5"><label className="text-xs font-medium">Priority</label><Input type="number" min={-1000} max={1000} value={priority} onChange={(e) => { setPriority(Math.max(-1000, Math.min(1000, Number(e.target.value) || 0))); markDirty(); }} /><p className="text-[10px] text-muted-foreground">Higher priority wins when active graph triggers overlap.</p></div><div className="rounded-lg bg-muted/60 p-3 text-[10px] leading-relaxed text-muted-foreground">Draft edits never change the active production graph until you activate the draft. Executions keep their own definition snapshot, including model defaults.</div></div>}
         </aside>
       </div>
 

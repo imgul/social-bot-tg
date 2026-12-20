@@ -38,7 +38,7 @@ function heuristic(text: string, categories: string[]): CategoryResult {
 export async function runCategorize(
   text: string,
   categories: string[],
-  opts: { prompt?: string | null } = {}
+  opts: { prompt?: string | null; llm?: import("../llm-providers").LlmSelection | null } = {}
 ): Promise<CategoryResult> {
   const snippet = text.slice(0, 4000);
   const base = heuristic(snippet, categories);
@@ -55,7 +55,7 @@ Post:
 Return JSON: {"category": "<one of the categories>", "confidence": 0.0-1.0, "tags": ["up to 6 short tags without #"]}`;
 
   const user = tmpl.replace("{cats}", categories.join(", ")).replace("{text}", snippet);
-  const data = await chatJson(user, { system: sys });
+  const data = await chatJson(user, { system: sys, llm: opts.llm });
   if (!data) return base;
 
   let cat = String(data.category ?? base.category);

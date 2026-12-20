@@ -14,6 +14,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { ErrorState, FormSkeleton } from "@/components/async-state";
 import { api, UnauthorizedError } from "@/lib/client";
 import { STAGE_KEYS } from "@/lib/pipeline/plan";
+import { LLM_PROVIDERS } from "@/lib/llm-providers";
 import { cn } from "@/lib/utils";
 
 type Stage = {
@@ -369,15 +370,12 @@ function PageHeader({
 }
 
 
-const LLM_PRESETS: { id: string; label: string; base_url: string; model: string }[] = [
-  { id: "openai", label: "OpenAI", base_url: "https://api.openai.com/v1", model: "gpt-4o-mini" },
-  { id: "openrouter", label: "OpenRouter", base_url: "https://openrouter.ai/api/v1", model: "openai/gpt-4o-mini" },
-  { id: "groq", label: "Groq", base_url: "https://api.groq.com/openai/v1", model: "llama-3.3-70b-versatile" },
-  { id: "deepseek", label: "DeepSeek", base_url: "https://api.deepseek.com/v1", model: "deepseek-chat" },
-  { id: "gemini", label: "Google Gemini", base_url: "https://generativelanguage.googleapis.com/v1beta/openai", model: "gemini-2.5-flash" },
-  { id: "ollama", label: "Ollama (local)", base_url: "http://localhost:11434/v1", model: "llama3.2" },
-  { id: "custom", label: "Custom (OpenAI-compatible)", base_url: "", model: "" },
-];
+const LLM_PRESETS = LLM_PROVIDERS.map(({ id, label, baseUrl, defaultModel }) => ({
+  id,
+  label: id === "custom" ? "Custom (OpenAI-compatible)" : label,
+  base_url: baseUrl,
+  model: defaultModel,
+}));
 
 function ModelSection() {
   const [status, setStatus] = useState<{ available: boolean; model: string | null; source: string } | null>(null);
