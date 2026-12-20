@@ -36,6 +36,7 @@ import { cn } from "@/lib/utils";
 type Status = {
   account: { connected: boolean; phone?: string; connected_at?: string };
   bot: { connected: boolean; username?: string };
+  webhook?: { urlSet: boolean; pending: number; lastError: string | null } | null;
 };
 
 type Channel = {
@@ -825,9 +826,19 @@ export default function TelegramPage() {
           <CardContent className="mt-auto space-y-3">
             {status?.bot.connected ? (
               <div className="flex items-center gap-3">
-                <p className="text-sm text-muted-foreground flex-1">
-                  Webhook is live for channels where this bot is admin.
-                </p>
+                {status?.webhook && !status.webhook.urlSet ? (
+                  <p className="text-sm font-medium text-destructive flex-1">
+                    Webhook not registered — remove and reconnect the bot.
+                  </p>
+                ) : status?.webhook?.lastError ? (
+                  <p className="text-sm font-medium text-destructive flex-1">
+                    Webhook error: {status.webhook.lastError}
+                  </p>
+                ) : (
+                  <p className="text-sm text-muted-foreground flex-1">
+                    Webhook is live for channels where this bot is admin.
+                  </p>
+                )}
                 <Button variant="ghost" size="sm" onClick={removeBot} disabled={botBusy}>
                   <Unplug className="size-3.5" aria-hidden />
                   Remove

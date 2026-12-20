@@ -49,6 +49,56 @@ export async function setBotToken(token: string): Promise<void> {
   await setSetting("telegram_bot_token", token);
 }
 
+/**
+ * Webhook registration. v2 adds "message" to allowed_updates — without it
+ * Telegram drops DM updates (forwards, /start) before they reach us.
+ * The status endpoint re-registers once per version so existing bots self-heal.
+ */
+export const WEBHOOK_VERSION = "2";
+
+export async function registerWebhook(
+  token: string,
+  origin: string
+): Promise<{ ok: boolean; error?: string }> {
+  const secret = process.env.TELEGRAM_WEBHOOK_SECRET;
+  try {
+    const res = await fetch(`https://api.telegram.org/bot${token}/setWebhook`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        url: `${origin}/api/telegram/webhook`,
+        ...(secret ? { secret_token: secret } : {}),
+        allowed_updates: ["channel_post", "edited_channel_post", "message"],
+      }),
+      signal: AbortSignal.timeout(10_000),
+    });
+    const data = await res.json();
+    return data?.ok ? { ok: true } : { ok: false, error: data?.description || "Telegram rejected the webhook" };
+  } catch (e: any) {
+    return { ok: false, error: e?.message || "network error" };
+  }
+}
+
+export async function getWebhookInfo(
+  token: string
+): Promise<{ urlSet: boolean; pending: number; lastError: string | null } | null> {
+  try {
+    const res = await fetch(`https://api.telegram.org/bot${token}/getWebhookInfo`, {
+      signal: AbortSignal.timeout(10_000),
+    });
+    const data = await res.json();
+    if (!data?.ok) return null;
+    const r = data.result || {};
+    return {
+      urlSet: !!r.url,
+      pending: r.pending_update_count || 0,
+      lastError: r.last_error_message || null,
+    };
+  } catch {
+    return null;
+  }
+}
+
 export async function getFollows(): Promise<TgFollow[]> {
   return getSetting<TgFollow[]>(TG_FOLLOWS_KEY, []);
 }
