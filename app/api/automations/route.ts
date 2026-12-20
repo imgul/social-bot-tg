@@ -21,8 +21,8 @@ export async function POST(req: Request) {
   if (error) return Response.json({ detail: error }, { status: 400 });
   const now = nowIso();
   const ins = await q(
-    `INSERT INTO automations (name, enabled, priority, channel_ids, category_ids, stages, platforms, instructions, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`,
+    `INSERT INTO automations (name, enabled, priority, channel_ids, category_ids, stages, platforms, stage_config, instructions, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`,
     [
       value!.name,
       value!.enabled ? 1 : 0,
@@ -31,6 +31,7 @@ export async function POST(req: Request) {
       JSON.stringify(value!.category_ids),
       JSON.stringify(value!.stages),
       JSON.stringify(value!.platforms),
+      JSON.stringify(value!.stage_config),
       value!.instructions,
       now,
       now,

@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
-import { ArrowDown, ArrowUp, ChevronDown, Plus, X } from "lucide-react";
+import { ArrowDown, ArrowUp, ChevronDown, GripVertical, Plus, X } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
@@ -635,6 +635,7 @@ type Automation = {
   category_ids: number[];
   stages: string[];
   platforms: string[];
+  stage_config?: Record<string, { prompt?: string; target_language?: string }>;
   instructions: string;
 };
 
@@ -654,6 +655,9 @@ function AutomationsSection() {
   const [draft, setDraft] = useState<Automation | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const [expanded, setExpanded] = useState<string | null>(null);
+  const [dragging, setDragging] = useState<number | null>(null);
+  const [dragOver, setDragOver] = useState<number | null>(null);
 
   async function load() {
     try {
@@ -692,11 +696,33 @@ function AutomationsSection() {
             category_ids: [],
             stages: ["filter", "categorize", "translate", "rewrite", "generate"],
             platforms: ["blog", "x"],
+            stage_config: {},
             instructions: "",
           }
     );
+    setExpanded(null);
     setEditing(a ?? "new");
   }
+
+  const setNodeCfg = (k: string, patch: { prompt?: string; target_language?: string }) =>
+    setDraft((d) => {
+      if (!d) return d;
+      const cfg = { ...(d.stage_config || {}) };
+      const entry: any = { ...(cfg[k] || {}), ...patch };
+      if (!String(entry.prompt || "").trim()) delete entry.prompt;
+      if (!String(entry.target_language || "").trim()) delete entry.target_language;
+      if (Object.keys(entry).length === 0) delete cfg[k];
+      else cfg[k] = entry;
+      return { ...d, stage_config: cfg };
+    });
+
+  const clearNodeCfg = (k: string) =>
+    setDraft((d) => {
+      if (!d?.stage_config) return d;
+      const cfg = { ...d.stage_config };
+      delete cfg[k];
+      return { ...d, stage_config: cfg };
+    });
 
   async function saveDraft() {
     if (!draft) return;
@@ -933,77 +959,230 @@ function AutomationsSection() {
               )}
             </div>
 
-            {/* queue */}
+            {/* actions palette + queue — visual builder */}
             <div>
-              <Label className={SECTION_LABEL}>Processing queue</Label>
+              <Label className={SECTION_LABEL}>Actions</Label>
               <p className="text-xs text-muted-foreground mt-1">
-                Stages run top to bottom. Filter and categorize always read the original text.
+                Drag an action into the queue — or tap to append. On touch, use ↑ ↓ to reorder.
               </p>
-              <div className="mt-2 space-y-1.5">
+              <div className="mt-2 flex gap-2 flex-wrap">
+                {STAGE_KEYS.filter((k) => !draft.stages.includes(k)).map((k) => (
+                  <button
+                    key={k}
+                    type="button"
+                    draggable
+                    onDragStart={(e) => {
+                      e.dataTransfer.setData("text/auto-add", k);
+                      e.dataTransfer.effectAllowed = "copy";
+                    }}
+                    onClick={() => setDraft({ ...draft, stages: [...draft.stages, k] })}
+                    className="inline-flex items-center gap-1.5 rounded-md border bg-card px-2.5 py-1.5 text-sm text-muted-foreground hover:border-primary/60 hover:text-foreground transition-colors cursor-grab active:cursor-grabbing"
+                  >
+                    <GripVertical className="size-3.5" aria-hidden />
+                    {STAGE_LABELS[k]}
+                    <span aria-hidden className="text-muted-foreground/70">
+                      +
+                    </span>
+                  </button>
+                ))}
+                {STAGE_KEYS.every((k) => draft.stages.includes(k)) && (
+                  <span className="text-xs text-muted-foreground">
+                    All actions are in the queue.
+                  </span>
+                )}
+              </div>
+
+              <div
+                className="mt-3 space-y-1.5"
+                onDragOver={(e) => {
+                  e.preventDefault();
+                  e.dataTransfer.dropEffect = "move";
+                }}
+                onDrop={(e) => {
+                  e.preventDefault();
+                  const add = e.dataTransfer.getData("text/auto-add");
+                  const move = e.dataTransfer.getData("text/auto-move");
+                  setDragOver(null);
+                  if (add && !draft.stages.includes(add)) {
+                    setDraft({ ...draft, stages: [...draft.stages, add] });
+                  } else if (move !== "") {
+                    const from = Number(move);
+                    if (!Number.isNaN(from) && from >= 0 && from < draft.stages.length) {
+                      const stages = [...draft.stages];
+                      const [key] = stages.splice(from, 1);
+                      stages.push(key);
+                      setDraft({ ...draft, stages });
+                    }
+                  }
+                }}
+              >
                 {draft.stages.length === 0 && (
-                  <p className="text-sm text-muted-foreground">
-                    No stages selected — posts will only be recorded.
+                  <p className="text-sm text-muted-foreground rounded-md border border-dashed p-4 text-center">
+                    Drag actions here to build the processing queue.
                   </p>
                 )}
-                {draft.stages.map((k, i) => (
-                  <div
-                    key={k}
-                    className="flex items-center gap-2 rounded-md border px-3 py-1.5 text-sm"
-                  >
-                    <span className="text-muted-foreground w-4 text-right" aria-hidden>
-                      {i + 1}
-                    </span>
-                    <span className="flex-1 font-medium">{STAGE_LABELS[k] || k}</span>
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      className="h-7 px-2"
-                      aria-label={`Move ${STAGE_LABELS[k]} up`}
-                      disabled={i === 0}
-                      onClick={() => setDraft({ ...draft, stages: move(draft.stages, i, -1) })}
-                    >
-                      <ArrowUp className="size-3.5" aria-hidden />
-                    </Button>
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      className="h-7 px-2"
-                      aria-label={`Move ${STAGE_LABELS[k]} down`}
-                      disabled={i === draft.stages.length - 1}
-                      onClick={() => setDraft({ ...draft, stages: move(draft.stages, i, 1) })}
-                    >
-                      <ArrowDown className="size-3.5" aria-hidden />
-                    </Button>
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      className="h-7 px-2 text-destructive"
-                      aria-label={`Remove ${STAGE_LABELS[k]} from queue`}
-                      onClick={() =>
-                        setDraft({ ...draft, stages: draft.stages.filter((x) => x !== k) })
-                      }
-                    >
-                      <X className="size-3.5" aria-hidden />
-                    </Button>
-                  </div>
-                ))}
-              </div>
-              {STAGE_KEYS.filter((k) => !draft.stages.includes(k)).length > 0 && (
-                <div className="mt-2 flex items-center gap-2 flex-wrap">
-                  <span className="text-xs text-muted-foreground">Add stage:</span>
-                  {STAGE_KEYS.filter((k) => !draft.stages.includes(k)).map((k) => (
-                    <Button
+                {draft.stages.map((k, i) => {
+                  const cfg = draft.stage_config?.[k];
+                  const isOpen = expanded === k;
+                  return (
+                    <div
                       key={k}
-                      variant="outline"
-                      size="sm"
-                      className="h-7"
-                      onClick={() => setDraft({ ...draft, stages: [...draft.stages, k] })}
+                      draggable
+                      onDragStart={(e) => {
+                        e.dataTransfer.setData("text/auto-move", String(i));
+                        e.dataTransfer.effectAllowed = "move";
+                        setDragging(i);
+                      }}
+                      onDragEnd={() => {
+                        setDragging(null);
+                        setDragOver(null);
+                      }}
+                      onDragOver={(e) => {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        e.dataTransfer.dropEffect = "move";
+                        if (dragOver !== i) setDragOver(i);
+                      }}
+                      onDrop={(e) => {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        const add = e.dataTransfer.getData("text/auto-add");
+                        const moveKey = e.dataTransfer.getData("text/auto-move");
+                        setDragOver(null);
+                        setDraft((d) => {
+                          const stages = [...d.stages];
+                          if (add) {
+                            if (!stages.includes(add)) stages.splice(i, 0, add);
+                            return { ...d, stages };
+                          }
+                          if (moveKey !== "") {
+                            const from = Number(moveKey);
+                            if (
+                              Number.isNaN(from) ||
+                              from < 0 ||
+                              from >= stages.length ||
+                              from === i
+                            )
+                              return d;
+                            const [key] = stages.splice(from, 1);
+                            stages.splice(from < i ? i - 1 : i, 0, key);
+                            return { ...d, stages };
+                          }
+                          return d;
+                        });
+                      }}
+                      className={cn(
+                        "rounded-md border bg-card px-3 py-2 text-sm transition-colors",
+                        dragOver === i && "ring-2 ring-primary/60 border-primary/60",
+                        dragging === i && "opacity-50"
+                      )}
                     >
-                      + {STAGE_LABELS[k]}
-                    </Button>
-                  ))}
-                </div>
-              )}
+                      <div className="flex items-center gap-2">
+                        <GripVertical
+                          className="size-4 shrink-0 text-muted-foreground cursor-grab active:cursor-grabbing"
+                          aria-hidden
+                        />
+                        <span className="text-muted-foreground w-4 text-right shrink-0" aria-hidden>
+                          {i + 1}
+                        </span>
+                        <button
+                          type="button"
+                          className="flex-1 flex items-center gap-1.5 font-medium text-left min-w-0"
+                          onClick={() => setExpanded(isOpen ? null : k)}
+                          aria-expanded={isOpen}
+                        >
+                          <span className="truncate">{STAGE_LABELS[k] || k}</span>
+                          {cfg && (
+                            <Badge variant="outline" className="text-[10px] px-1 py-0 shrink-0">
+                              custom
+                            </Badge>
+                          )}
+                          <ChevronDown
+                            className={cn(
+                              "size-3.5 shrink-0 text-muted-foreground transition-transform",
+                              isOpen && "rotate-180"
+                            )}
+                            aria-hidden
+                          />
+                        </button>
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          className="h-7 px-2 shrink-0"
+                          aria-label={`Move ${STAGE_LABELS[k]} up`}
+                          disabled={i === 0}
+                          onClick={() => setDraft({ ...draft, stages: move(draft.stages, i, -1) })}
+                        >
+                          <ArrowUp className="size-3.5" aria-hidden />
+                        </Button>
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          className="h-7 px-2 shrink-0"
+                          aria-label={`Move ${STAGE_LABELS[k]} down`}
+                          disabled={i === draft.stages.length - 1}
+                          onClick={() => setDraft({ ...draft, stages: move(draft.stages, i, 1) })}
+                        >
+                          <ArrowDown className="size-3.5" aria-hidden />
+                        </Button>
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          className="h-7 px-2 shrink-0 text-destructive"
+                          aria-label={`Remove ${STAGE_LABELS[k]} from queue`}
+                          onClick={() =>
+                            setDraft({ ...draft, stages: draft.stages.filter((x) => x !== k) })
+                          }
+                        >
+                          <X className="size-3.5" aria-hidden />
+                        </Button>
+                      </div>
+
+                      {isOpen && (
+                        <div className="mt-2 ml-7 border-l pl-3 space-y-2.5">
+                          {k === "translate" && (
+                            <div>
+                              <Label className="text-xs" htmlFor={`cfg-lang-${k}`}>
+                                Target language override
+                              </Label>
+                              <Input
+                                id={`cfg-lang-${k}`}
+                                className="mt-1 h-8"
+                                placeholder="e.g. fa, zh, en — empty uses the workflow default"
+                                value={cfg?.target_language || ""}
+                                onChange={(e) => setNodeCfg(k, { target_language: e.target.value })}
+                              />
+                            </div>
+                          )}
+                          <div>
+                            <Label className="text-xs" htmlFor={`cfg-prompt-${k}`}>
+                              Custom prompt (optional)
+                            </Label>
+                            <Textarea
+                              id={`cfg-prompt-${k}`}
+                              className="mt-1"
+                              rows={2}
+                              placeholder="Overrides the global stage prompt for this workflow only. “How to process” guidance is still appended."
+                              value={cfg?.prompt || ""}
+                              onChange={(e) => setNodeCfg(k, { prompt: e.target.value })}
+                            />
+                          </div>
+                          {cfg && (
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              className="h-7 text-xs"
+                              onClick={() => clearNodeCfg(k)}
+                            >
+                              Reset to global default
+                            </Button>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
             </div>
 
             {/* platforms */}
@@ -1084,6 +1263,11 @@ function AutomationsSection() {
                   {!a.enabled && (
                     <Badge variant="warning" className="text-xs">
                       paused
+                    </Badge>
+                  )}
+                  {a.stage_config && Object.keys(a.stage_config).length > 0 && (
+                    <Badge variant="outline" className="text-xs">
+                      custom fields
                     </Badge>
                   )}
                   <div className="ml-auto flex items-center gap-1">
