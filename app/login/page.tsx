@@ -1,0 +1,61 @@
+"use client";
+
+import { useState } from "react";
+import { useRouter } from "next/navigation";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { api, setToken, UnauthorizedError } from "@/lib/client";
+
+export default function LoginPage() {
+  const router = useRouter();
+  const [password, setPassword] = useState("");
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  async function submit(e: React.FormEvent) {
+    e.preventDefault();
+    setBusy(true);
+    setError("");
+    try {
+      const data = await api<{ token?: string }>("/login", { method: "POST", body: { password } });
+      if (data.token) setToken(data.token);
+      router.replace("/dashboard");
+    } catch (ex: any) {
+      setError(
+        ex instanceof UnauthorizedError || ex.message === "invalid password"
+          ? "Invalid password"
+          : ex.message
+      );
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="min-h-screen flex items-center justify-center bg-background [background:radial-gradient(ellipse_at_20%_10%,hsl(213_33%_16%),hsl(215_40%_9%)_60%)]">
+      <div className="w-[360px] rounded-2xl border bg-card p-9 shadow-2xl text-center">
+        <div className="text-5xl mb-2">🤖</div>
+        <h1 className="text-2xl font-bold">SocialBot</h1>
+        <p className="text-sm text-muted-foreground mb-5">Telegram content pipeline · Admin</p>
+        <form onSubmit={submit} className="space-y-3">
+          <Input
+            type="password"
+            placeholder="Admin password"
+            value={password}
+            onChange={(e) => setPassword(e.target.value)}
+            autoComplete="current-password"
+            autoFocus
+            required
+          />
+          <Button type="submit" className="w-full" disabled={busy}>
+            {busy ? "Signing in…" : "Sign in"}
+          </Button>
+          {error && <p className="text-sm text-destructive">{error}</p>}
+        </form>
+        <p className="text-xs text-muted-foreground mt-4">
+          Default password: <code className="bg-muted px-1 rounded">admin</code> (set ADMIN_PASSWORD)
+        </p>
+      </div>
+    </div>
+  );
+}
