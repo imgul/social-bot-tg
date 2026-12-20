@@ -185,6 +185,33 @@ test("persisted graph execution runs nodes in order and stores inspectable outpu
   assert.match(String(runs[1].output), /developers/);
 });
 
+test("Merge node joins only active branch values with configured text precedence", async () => {
+  const definition = {
+    nodes: [
+      { id: "manual", type: "manual_trigger", config: {} },
+      { id: "branch_a", type: "set_variables", config: { values_json: JSON.stringify({ text: "First branch", label: "A" }) } },
+      { id: "branch_b", type: "set_variables", config: { values_json: JSON.stringify({ text: "Second branch", label: "B" }) } },
+      { id: "merge", type: "merge", config: { strategy: "combine_text", separator: " | " } },
+      { id: "final", type: "final_output", config: {} },
+    ],
+    edges: [
+      { source: "manual", sourceHandle: "out", target: "branch_a", targetHandle: "in" },
+      { source: "manual", sourceHandle: "out", target: "branch_b", targetHandle: "in" },
+      { source: "branch_a", sourceHandle: "out", target: "merge", targetHandle: "a" },
+      { source: "branch_b", sourceHandle: "out", target: "merge", targetHandle: "b" },
+      { source: "merge", sourceHandle: "out", target: "final", targetHandle: "in" },
+    ],
+  };
+  const inserted = await q("INSERT INTO flows (name, definition, created_at, updated_at) VALUES (?, ?, datetime('now'), datetime('now')) RETURNING id", ["merge-exec-test", JSON.stringify(definition)]);
+  const executionId = await createExecution(Number(inserted[0].id), { type: "manual_trigger", test: true }, { input: { text: "root" } }, definition as any);
+  const result = await runFlowExecution(executionId);
+  assert.equal(result.status, "succeeded", result.error);
+  const mergeRun = await q1("SELECT output FROM flow_node_executions WHERE execution_id = ? AND node_id = 'merge'", [executionId]);
+  const output = JSON.parse(String(mergeRun?.output));
+  assert.equal(output.text, "First branch | Second branch");
+  assert.deepEqual(output.merged_inputs, ["a", "b"]);
+});
+
 test("unselected spam branch is persisted as skipped", async () => {
   const definition = {
     nodes: [

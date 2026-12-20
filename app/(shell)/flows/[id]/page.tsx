@@ -25,7 +25,7 @@ import {
 } from "@xyflow/react";
 import {
   Activity, AlignLeft, ArrowLeft, ArrowRight, Braces, Check, ChevronDown, CircleAlert, CircleCheck,
-  Clock3, Copy, FileCheck2, GitBranch, GripVertical, Inbox, Languages, Loader2, MessageSquare,
+  Clock3, Copy, FileCheck2, GitBranch, GripVertical, Inbox, Languages, ListChecks, Loader2, Merge, MessageSquare,
   MoreHorizontal, PenLine, Play, Plus, Redo2, Save, Search, Send, ShieldCheck, Sparkles, Table2, TableProperties, Tags,
   Trash2, Undo2, Workflow, X, Zap, ZoomIn,
 } from "lucide-react";
@@ -41,7 +41,7 @@ import { cn } from "@/lib/utils";
 
 const ICONS: Record<string, any> = {
   Play, MessageSquare, ShieldCheck, Tags, Languages, PenLine: Sparkles,
-  Sparkles, Inbox, FileCheck2, GitBranch, Braces, Table2, TableProperties, AlignLeft, Send,
+  Sparkles, Inbox, FileCheck2, GitBranch, Braces, Table2, TableProperties, AlignLeft, Send, ListChecks, Merge,
 };
 
 type CanvasNodeData = { type: string; config: Record<string, any>; executionStatus?: string; label?: string };
