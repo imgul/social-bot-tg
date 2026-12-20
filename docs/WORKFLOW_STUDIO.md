@@ -31,6 +31,7 @@
 - `@xyflow/react` v12.12, integrated in the authenticated app shell.
 - Searchable node library with category filters, drag/drop and click-to-add; custom typed nodes and named ports; grid, pan/zoom, minimap, fit controls, snap-to-grid, multi-select, connection checks, node context menu, delete/duplicate, keyboard undo/redo/copy/paste.
 - Right-side per-node config panel; workflow priority setting; save/validate/test/activate controls; draft dirty indicator; execution history, per-node states, inputs/outputs/errors and resume action for queued executions.
+- The app navigation rail can expand/minimize with its preference stored in localStorage. First-time Studio entry starts minimized. Studio routes bypass the shell's content max-width/padding so the editor fills the available viewport. Graph, node configuration, name/priority, viewport, and node-placement edits auto-save after a short debounce; dragging saves on release, and failed saves wait for the next edit/manual retry.
 - Existing `/workflow` settings and legacy queue builder remain accessible, with a direct link to the Studio.
 
 ## Selection and compatibility rules
